@@ -77,4 +77,26 @@ public sealed class AtomicInvoiceRepositoryTests
         }
         finally { await client.DropDatabaseAsync(name); }
     }
+
+    [ReplicaSetFact]
+    public async Task ConcurrentRequestsForSameOperationReturnOneBatch()
+    {
+        var client = new MongoClient(Environment.GetEnvironmentVariable("SYNTHETIC_MONGO_URI"));
+        var name = "atomic_invoice_" + Guid.NewGuid().ToString("N");
+        var database = client.GetDatabase(name);
+        try
+        {
+            await database.CreateCollectionAsync("invoices");
+            await database.CreateCollectionAsync("invoice_batch_receipts");
+            var repository = new MongoFinanceRepository(database, new Tenant("a"));
+            var key = Guid.NewGuid();
+            var results = await Task.WhenAll(Enumerable.Range(0, 8)
+                .Select(_ => repository.CreateAsync(key, new string('a', 64), Batch(), CancellationToken.None)));
+            var expected = results[0].Select(item => item.Id).ToArray();
+            Assert.All(results, result => Assert.Equal(expected, result.Select(item => item.Id)));
+            Assert.Equal(3, await database.GetCollection<BsonDocument>("invoices").CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty));
+            Assert.Equal(1, await database.GetCollection<BsonDocument>("invoice_batch_receipts").CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty));
+        }
+        finally { await client.DropDatabaseAsync(name); }
+    }
 }
