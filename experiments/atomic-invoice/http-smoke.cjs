@@ -19,6 +19,15 @@ async function request(tenant, operationId, body) {
   const assert = (condition,label) => { if (!condition) throw Error(label); };
   const operationId = crypto.randomUUID();
   const body = {description:'Synthetic',amount:100.01,dueAt:'2026-12-15T12:00:00Z',customerName:'Synthetic',paymentMethod:'Pix',installmentCount:3};
+  if (process.env.ATOMIC_EXPECT_UNAVAILABLE === '1') {
+    const failed = await request('synthetic-a',operationId,body);
+    assert(failed.status===503, `unsupported transactions: ${failed.status}`);
+    const response = await fetch('http://127.0.0.1:51904/api/finance/invoices', {headers:{authorization:`Bearer ${token('synthetic-a')}`}});
+    const existing = await response.json();
+    assert(response.status===200 && Array.isArray(existing) && existing.length===0, 'unsupported transaction persisted invoices');
+    console.log('Unsupported transaction failed closed without invoices');
+    return;
+  }
   const concurrent = await Promise.all(Array.from({length:8},()=>request('synthetic-a',operationId,body)));
   assert(concurrent.every(item=>item.status===201 && item.body?.length===3), `concurrent status: ${concurrent.map(x=>x.status)}`);
   const ids = concurrent[0].body.map(item=>item.id).join(',');

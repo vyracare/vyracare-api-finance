@@ -14,3 +14,9 @@ public sealed class InvoiceOperationConflictException : Exception
 {
     public InvoiceOperationConflictException() : base("Operation ID already used for different data.") { }
 }
+
+public sealed class InvoiceTransactionUnavailableException : Exception
+{
+    public InvoiceTransactionUnavailableException(Exception innerException)
+        : base("Invoice transactions are unavailable.", innerException) { }
+}

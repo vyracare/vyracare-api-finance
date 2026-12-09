@@ -109,25 +109,32 @@ public sealed class MongoFinanceRepository : IFinanceRepository, IAtomicInvoiceR
         }).ToList();
 
         using var session = await _client.StartSessionAsync(cancellationToken: cancellationToken);
-        var result = await session.WithTransactionAsync(async (transaction, token) =>
+        try
         {
-            var previous = await _invoiceBatches.Find(transaction, item => item.Id == receiptId)
+            var result = await session.WithTransactionAsync(async (transaction, token) =>
+            {
+                var previous = await _invoiceBatches.Find(transaction, item => item.Id == receiptId)
                 .FirstOrDefaultAsync(token);
-            if (previous is not null)
-            {
-                if (!string.Equals(previous.PayloadHash, payloadHash, StringComparison.Ordinal))
-                    throw new InvoiceOperationConflictException();
-                return previous.Invoices.Select(ToDomain).ToList();
-            }
+                if (previous is not null)
+                {
+                    if (!string.Equals(previous.PayloadHash, payloadHash, StringComparison.Ordinal))
+                        throw new InvoiceOperationConflictException();
+                    return previous.Invoices.Select(ToDomain).ToList();
+                }
 
-            await _invoiceBatches.InsertOneAsync(transaction, new InvoiceBatchReceipt
-            {
-                Id = receiptId, TenantId = _tenantId, PayloadHash = payloadHash, Invoices = documents
-            }, cancellationToken: token);
-            await _invoices.InsertManyAsync(transaction, documents, cancellationToken: token);
-            return documents.Select(ToDomain).ToList();
-        }, cancellationToken: cancellationToken);
-        return result;
+                await _invoiceBatches.InsertOneAsync(transaction, new InvoiceBatchReceipt
+                {
+                    Id = receiptId, TenantId = _tenantId, PayloadHash = payloadHash, Invoices = documents
+                }, cancellationToken: token);
+                await _invoices.InsertManyAsync(transaction, documents, cancellationToken: token);
+                return documents.Select(ToDomain).ToList();
+            }, cancellationToken: cancellationToken);
+            return result;
+        }
+        catch (MongoCommandException exception) when (exception.Code == 20 || exception.Code == 303)
+        {
+            throw new InvoiceTransactionUnavailableException(exception);
+        }
     }
 
     public async Task<IReadOnlyCollection<Invoice>> ListInvoicesAsync(

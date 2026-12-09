@@ -33,6 +33,13 @@ jobs:
             sleep 2
           done
           if [ "$ready" != true ]; then exit 1; fi
+          docker run -d --name synthetic-finance-standalone -p 127.0.0.1:27018:27017 mongo@sha256:41e8195b2791692695e1dc9bd21cd51d0a3af05fff8ace9304a5c1acf94f1ae1 >/dev/null
+          ready=false
+          for attempt in $(seq 1 30); do
+            if docker exec synthetic-finance-standalone mongosh --quiet --eval 'db.adminCommand({ping:1}).ok' | grep -q 1; then ready=true; break; fi
+            sleep 2
+          done
+          if [ "$ready" != true ]; then exit 1; fi
       - name: Test API and atomic repository against synthetic MongoDB
         env:
           SYNTHETIC_MONGO_URI: mongodb://127.0.0.1:27017/?directConnection=true
@@ -49,10 +56,26 @@ jobs:
           AWS_EC2_METADATA_DISABLED: 'true'
         run: |
           set -euo pipefail
-          dotnet run --no-build -c Release --project Vyracare.Api.Finance.csproj > /tmp/atomic-invoice-pilot.log 2>&1 &
+          dotnet bin/Release/net10.0/Vyracare.Api.Finance.dll > /tmp/atomic-invoice-pilot.log 2>&1 &
           app_pid=$!
-          trap 'kill "$app_pid" 2>/dev/null || true' EXIT
+          trap 'kill "$app_pid" 2>/dev/null || true; wait "$app_pid" 2>/dev/null || true' EXIT
+          node experiments/atomic-invoice/http-smoke.cjs
+      - name: Test unsupported transactions fail without partial data
+        env:
+          ASPNETCORE_URLS: http://127.0.0.1:51904
+          Mongo__ConnectionString: mongodb://127.0.0.1:27018/?directConnection=true
+          Mongo__Database: synthetic_atomic_standalone
+          Jwt__Key: synthetic-finance-atomic-never-use-for-real
+          Jwt__Issuer: synthetic
+          Jwt__Audience: synthetic
+          AWS_EC2_METADATA_DISABLED: 'true'
+          ATOMIC_EXPECT_UNAVAILABLE: '1'
+        run: |
+          set -euo pipefail
+          dotnet bin/Release/net10.0/Vyracare.Api.Finance.dll > /tmp/atomic-standalone-pilot.log 2>&1 &
+          app_pid=$!
+          trap 'kill "$app_pid" 2>/dev/null || true; wait "$app_pid" 2>/dev/null || true' EXIT
           node experiments/atomic-invoice/http-smoke.cjs
       - name: Remove disposable MongoDB
         if: always()
-        run: docker rm -f synthetic-finance-atomic >/dev/null 2>&1 || true
+        run: docker rm -f synthetic-finance-atomic synthetic-finance-standalone >/dev/null 2>&1 || true

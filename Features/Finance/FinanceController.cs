@@ -90,6 +90,7 @@ public sealed class FinanceController : ControllerBase
             return Created("/api/finance/invoices", invoices);
         }
         catch (InvoiceOperationConflictException) { return Conflict(new { message = "Chave de idempotencia ja utilizada para outro pedido." }); }
+        catch (InvoiceTransactionUnavailableException) { return StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "Criacao segura indisponivel. Tente novamente mais tarde." }); }
         catch (ArgumentException exception) { return BadRequest(new { message = exception.Message }); }
     }
 
