@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Vyracare.Api.Finance.Features.Finance.Shared.Domain;
 using Vyracare.Api.Finance.Common.Security;
+using Vyracare.Api.Finance.Features.Finance.Shared.Ports;
 
 namespace Vyracare.Api.Finance.Features.Finance;
 
@@ -69,14 +70,44 @@ public sealed class FinanceController : ControllerBase
     public async Task<IActionResult> CreateInvoice(
         [FromBody] CreateInvoiceRequest request,
         [FromServices] FinanceService service,
+        [FromServices] IAtomicInvoiceRepository atomicRepository,
+        [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey,
         CancellationToken cancellationToken)
     {
         try
         {
-            var invoices = await service.CreateInvoiceAsync(request, cancellationToken);
+            IReadOnlyCollection<InvoiceResponse> invoices;
+            if (idempotencyKey is null)
+            {
+                invoices = await service.CreateInvoiceAsync(request, cancellationToken);
+            }
+            else
+            {
+                if (!Guid.TryParseExact(idempotencyKey, "D", out var operationId) || operationId == Guid.Empty)
+                    return BadRequest(new { message = "Chave de idempotencia invalida." });
+                invoices = await service.CreateInvoiceAtomicAsync(request, operationId, atomicRepository, cancellationToken);
+            }
             return Created("/api/finance/invoices", invoices);
         }
+        catch (InvoiceOperationConflictException) { return Conflict(new { message = "Chave de idempotencia ja utilizada para outro pedido." }); }
+        catch (InvoiceTransactionUnavailableException) { return StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "Criacao segura indisponivel. Tente novamente mais tarde." }); }
         catch (ArgumentException exception) { return BadRequest(new { message = exception.Message }); }
+    }
+
+    // A missing receipt does not prove that an earlier request cannot still commit.
+    [HttpGet("invoices/operations/{operationId}")]
+    [Authorize(Policy = FinanceAccess.ManagePolicy)]
+    public async Task<IActionResult> FindInvoiceOperation(
+        string operationId,
+        [FromServices] FinanceService service,
+        [FromServices] IAtomicInvoiceRepository atomicRepository,
+        CancellationToken cancellationToken)
+    {
+        Response.Headers.CacheControl = "no-store";
+        if (!Guid.TryParseExact(operationId, "D", out var id) || id == Guid.Empty)
+            return BadRequest(new { message = "Chave de idempotencia invalida." });
+        var invoices = await service.FindInvoiceOperationAsync(id, atomicRepository, cancellationToken);
+        return invoices is null ? NotFound() : Ok(invoices);
     }
 
     [HttpPatch("invoices/{id}/status")]

@@ -20,6 +20,7 @@ jobs:
       lambda-function-name: vyracare-api-finance
       lambda-handler: Vyracare.Api.Finance
       route-base-path: api/finance
+      cors-extra-allow-headers: '["idempotency-key"]'
     secrets: inherit
   create-release-branch:
     runs-on: ubuntu-latest
