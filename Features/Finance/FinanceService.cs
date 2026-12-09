@@ -75,16 +75,34 @@ public sealed class FinanceService
         CreateInvoiceRequest request,
         CancellationToken cancellationToken)
     {
+        var batch = BuildInvoiceBatch(request);
+        var created = new List<InvoiceResponse>(batch.Count);
+        foreach (var invoice in batch)
+            created.Add(ToResponse(await _repository.AddInvoiceAsync(invoice, cancellationToken)));
+        return created;
+    }
+
+    public async Task<IReadOnlyCollection<InvoiceResponse>> CreateInvoiceAtomicAsync(
+        CreateInvoiceRequest request, Guid operationId, IAtomicInvoiceRepository repository,
+        CancellationToken cancellationToken)
+    {
+        var batch = BuildInvoiceBatch(request);
+        var result = await repository.CreateAsync(operationId, InvoiceRequestFingerprint.Calculate(request), batch, cancellationToken);
+        return result.Select(ToResponse).ToArray();
+    }
+
+    private static List<Invoice> BuildInvoiceBatch(CreateInvoiceRequest request)
+    {
         ValidateAmountAndDescription(request.Amount, request.Description);
         if (request.InstallmentCount is < 1 or > 60) throw new ArgumentException("A quantidade de parcelas deve estar entre 1 e 60.");
         var now = DateTime.UtcNow;
         var groupId = request.InstallmentCount > 1 ? Guid.NewGuid().ToString("N") : null;
         var baseAmount = Math.Floor(request.Amount / request.InstallmentCount * 100) / 100;
         var remainder = request.Amount - baseAmount * request.InstallmentCount;
-        var created = new List<InvoiceResponse>(request.InstallmentCount);
+        var created = new List<Invoice>(request.InstallmentCount);
         for (var installment = 1; installment <= request.InstallmentCount; installment++)
         {
-            var invoice = await _repository.AddInvoiceAsync(new Invoice
+            created.Add(new Invoice
             {
                 Description = request.InstallmentCount > 1 ? $"{request.Description.Trim()} ({installment}/{request.InstallmentCount})" : request.Description.Trim(),
                 CustomerName = Clean(request.CustomerName),
@@ -97,8 +115,7 @@ public sealed class FinanceService
                 Status = InvoiceStatus.Pending,
                 CreatedAt = now,
                 UpdatedAt = now
-            }, cancellationToken);
-            created.Add(ToResponse(invoice));
+            });
         }
         return created;
     }

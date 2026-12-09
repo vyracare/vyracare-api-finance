@@ -38,6 +38,21 @@ jobs:
           SYNTHETIC_MONGO_URI: mongodb://127.0.0.1:27017/?directConnection=true
           AWS_EC2_METADATA_DISABLED: 'true'
         run: dotnet test Vyracare.Api.Finance.Tests/Vyracare.Api.Finance.Tests.csproj -c Release
+      - name: Test atomic endpoint with synthetic MongoDB
+        env:
+          ASPNETCORE_URLS: http://127.0.0.1:51904
+          Mongo__ConnectionString: mongodb://127.0.0.1:27017/?directConnection=true
+          Mongo__Database: synthetic_atomic_http
+          Jwt__Key: synthetic-finance-atomic-never-use-for-real
+          Jwt__Issuer: synthetic
+          Jwt__Audience: synthetic
+          AWS_EC2_METADATA_DISABLED: 'true'
+        run: |
+          set -euo pipefail
+          dotnet run --no-build -c Release --project Vyracare.Api.Finance.csproj > /tmp/atomic-invoice-pilot.log 2>&1 &
+          app_pid=$!
+          trap 'kill "$app_pid" 2>/dev/null || true' EXIT
+          node experiments/atomic-invoice/http-smoke.cjs
       - name: Remove disposable MongoDB
         if: always()
         run: docker rm -f synthetic-finance-atomic >/dev/null 2>&1 || true

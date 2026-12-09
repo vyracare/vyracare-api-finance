@@ -2,6 +2,7 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using Vyracare.Api.Finance.Common.Tenancy;
 using Vyracare.Api.Finance.Features.Finance.Shared.Domain;
+using Vyracare.Api.Finance.Features.Finance.Shared.Ports;
 using Vyracare.Api.Finance.Infrastructure.Persistence;
 using Xunit;
 
@@ -46,7 +47,7 @@ public sealed class AtomicInvoiceRepositoryTests
             var created = await first.CreateAsync(key, new string('a', 64), Batch(), CancellationToken.None);
             var replay = await first.CreateAsync(key, new string('a', 64), Batch(), CancellationToken.None);
             Assert.Equal(created.Select(x => x.Id), replay.Select(x => x.Id));
-            await Assert.ThrowsAsync<InvalidOperationException>(() => first.CreateAsync(key, new string('b', 64), Batch(), CancellationToken.None));
+            await Assert.ThrowsAsync<InvoiceOperationConflictException>(() => first.CreateAsync(key, new string('b', 64), Batch(), CancellationToken.None));
             await second.CreateAsync(key, new string('b', 64), Batch(), CancellationToken.None);
             Assert.Equal(3, (await first.ListInvoicesAsync(null, null, CancellationToken.None)).Count);
             Assert.Equal(3, (await second.ListInvoicesAsync(null, null, CancellationToken.None)).Count);

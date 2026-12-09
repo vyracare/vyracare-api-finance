@@ -116,7 +116,7 @@ public sealed class MongoFinanceRepository : IFinanceRepository, IAtomicInvoiceR
             if (previous is not null)
             {
                 if (!string.Equals(previous.PayloadHash, payloadHash, StringComparison.Ordinal))
-                    throw new InvalidOperationException("Operation ID already used for different data.");
+                    throw new InvoiceOperationConflictException();
                 return previous.Invoices.Select(ToDomain).ToList();
             }
 

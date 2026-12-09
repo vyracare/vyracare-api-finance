@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Vyracare.Api.Finance.Features.Finance.Shared.Domain;
 using Vyracare.Api.Finance.Common.Security;
+using Vyracare.Api.Finance.Features.Finance.Shared.Ports;
 
 namespace Vyracare.Api.Finance.Features.Finance;
 
@@ -69,13 +70,26 @@ public sealed class FinanceController : ControllerBase
     public async Task<IActionResult> CreateInvoice(
         [FromBody] CreateInvoiceRequest request,
         [FromServices] FinanceService service,
+        [FromServices] IAtomicInvoiceRepository atomicRepository,
+        [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey,
         CancellationToken cancellationToken)
     {
         try
         {
-            var invoices = await service.CreateInvoiceAsync(request, cancellationToken);
+            IReadOnlyCollection<InvoiceResponse> invoices;
+            if (idempotencyKey is null)
+            {
+                invoices = await service.CreateInvoiceAsync(request, cancellationToken);
+            }
+            else
+            {
+                if (!Guid.TryParseExact(idempotencyKey, "D", out var operationId) || operationId == Guid.Empty)
+                    return BadRequest(new { message = "Chave de idempotencia invalida." });
+                invoices = await service.CreateInvoiceAtomicAsync(request, operationId, atomicRepository, cancellationToken);
+            }
             return Created("/api/finance/invoices", invoices);
         }
+        catch (InvoiceOperationConflictException) { return Conflict(new { message = "Chave de idempotencia ja utilizada para outro pedido." }); }
         catch (ArgumentException exception) { return BadRequest(new { message = exception.Message }); }
     }
 
