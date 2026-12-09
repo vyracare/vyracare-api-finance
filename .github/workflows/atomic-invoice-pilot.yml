@@ -1,0 +1,43 @@
+name: Atomic invoice persistence pilot (no deployment)
+on:
+  push:
+    branches: [experiment/atomic-invoice]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test-replica-set:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.404
+      - name: Start disposable MongoDB replica set
+        run: |
+          set -euo pipefail
+          docker run -d --name synthetic-finance-atomic -p 127.0.0.1:27017:27017 mongo@sha256:41e8195b2791692695e1dc9bd21cd51d0a3af05fff8ace9304a5c1acf94f1ae1 --replSet rs0 --bind_ip_all >/dev/null
+          ready=false
+          for attempt in $(seq 1 30); do
+            if docker exec synthetic-finance-atomic mongosh --quiet --eval 'db.adminCommand({ping:1}).ok' | grep -q 1; then ready=true; break; fi
+            sleep 2
+          done
+          if [ "$ready" != true ]; then exit 1; fi
+          docker exec synthetic-finance-atomic mongosh --quiet --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"localhost:27017"}]})' >/dev/null
+          ready=false
+          for attempt in $(seq 1 30); do
+            if docker exec synthetic-finance-atomic mongosh --quiet --eval 'db.hello().isWritablePrimary' | grep -q true; then ready=true; break; fi
+            sleep 2
+          done
+          if [ "$ready" != true ]; then exit 1; fi
+      - name: Test API and atomic repository against synthetic MongoDB
+        env:
+          SYNTHETIC_MONGO_URI: mongodb://127.0.0.1:27017/?directConnection=true
+          AWS_EC2_METADATA_DISABLED: 'true'
+        run: dotnet test Vyracare.Api.Finance.Tests/Vyracare.Api.Finance.Tests.csproj -c Release
+      - name: Remove disposable MongoDB
+        if: always()
+        run: docker rm -f synthetic-finance-atomic >/dev/null 2>&1 || true

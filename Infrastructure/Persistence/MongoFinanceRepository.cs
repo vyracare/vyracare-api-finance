@@ -1,22 +1,29 @@
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization.Attributes;
 using MongoDB.Driver;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using Vyracare.Api.Finance.Common.Tenancy;
 using Vyracare.Api.Finance.Features.Finance.Shared.Domain;
 using Vyracare.Api.Finance.Features.Finance.Shared.Ports;
 
 namespace Vyracare.Api.Finance.Infrastructure.Persistence;
 
-public sealed class MongoFinanceRepository : IFinanceRepository
+public sealed class MongoFinanceRepository : IFinanceRepository, IAtomicInvoiceRepository
 {
     private readonly IMongoCollection<FinancialEntryDocument> _entries;
     private readonly IMongoCollection<InvoiceDocument> _invoices;
+    private readonly IMongoCollection<InvoiceBatchReceipt> _invoiceBatches;
+    private readonly IMongoClient _client;
     private readonly string _tenantId;
 
     public MongoFinanceRepository(IMongoDatabase database, ITenantContext tenantContext)
     {
         _entries = database.GetCollection<FinancialEntryDocument>("financial_entries");
         _invoices = database.GetCollection<InvoiceDocument>("invoices");
+        _invoiceBatches = database.GetCollection<InvoiceBatchReceipt>("invoice_batch_receipts");
+        _client = database.Client;
         _tenantId = tenantContext.TenantId;
     }
 
@@ -79,6 +86,48 @@ public sealed class MongoFinanceRepository : IFinanceRepository
         await _invoices.InsertOneAsync(document, cancellationToken: cancellationToken);
         invoice.Id = document.Id;
         return invoice;
+    }
+
+    public async Task<IReadOnlyList<Invoice>> CreateAsync(Guid operationId, string payloadHash,
+        IReadOnlyList<Invoice> invoices, CancellationToken cancellationToken)
+    {
+        if (operationId == Guid.Empty || string.IsNullOrWhiteSpace(_tenantId))
+            throw new ArgumentException("An operation ID and tenant are required.");
+        if (payloadHash is null || !System.Text.RegularExpressions.Regex.IsMatch(payloadHash, "^[a-f0-9]{64}$"))
+            throw new ArgumentException("A canonical SHA-256 payload hash is required.");
+        if (invoices is null || invoices.Count is < 1 or > 60)
+            throw new ArgumentException("A batch must contain between 1 and 60 invoices.");
+
+        var receiptId = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+            JsonSerializer.Serialize(new[] { _tenantId, operationId.ToString("D") })))).ToLowerInvariant();
+        var documents = invoices.Select(invoice =>
+        {
+            var document = ToDocument(invoice);
+            document.TenantId = _tenantId;
+            document.Id ??= ObjectId.GenerateNewId().ToString();
+            return document;
+        }).ToList();
+
+        using var session = await _client.StartSessionAsync(cancellationToken: cancellationToken);
+        var result = await session.WithTransactionAsync(async (transaction, token) =>
+        {
+            var previous = await _invoiceBatches.Find(transaction, item => item.Id == receiptId)
+                .FirstOrDefaultAsync(token);
+            if (previous is not null)
+            {
+                if (!string.Equals(previous.PayloadHash, payloadHash, StringComparison.Ordinal))
+                    throw new InvalidOperationException("Operation ID already used for different data.");
+                return previous.Invoices.Select(ToDomain).ToList();
+            }
+
+            await _invoiceBatches.InsertOneAsync(transaction, new InvoiceBatchReceipt
+            {
+                Id = receiptId, TenantId = _tenantId, PayloadHash = payloadHash, Invoices = documents
+            }, cancellationToken: token);
+            await _invoices.InsertManyAsync(transaction, documents, cancellationToken: token);
+            return documents.Select(ToDomain).ToList();
+        }, cancellationToken: cancellationToken);
+        return result;
     }
 
     public async Task<IReadOnlyCollection<Invoice>> ListInvoicesAsync(
@@ -269,5 +318,13 @@ public sealed class MongoFinanceRepository : IFinanceRepository
         public DateTime? NotificationReadAt { get; set; }
         public DateTime CreatedAt { get; set; }
         public DateTime UpdatedAt { get; set; }
+    }
+
+    internal sealed class InvoiceBatchReceipt
+    {
+        [BsonId] public string Id { get; set; } = string.Empty;
+        [BsonElement("tenantId")] public string TenantId { get; set; } = string.Empty;
+        public string PayloadHash { get; set; } = string.Empty;
+        public List<InvoiceDocument> Invoices { get; set; } = [];
     }
 }
