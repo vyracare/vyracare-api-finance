@@ -5,7 +5,7 @@ using System.Text.Json;
 
 namespace Vyracare.Api.Finance.Features.Finance;
 
-// Experimental server-side fingerprint. It is not yet used by the endpoint.
+// Server-side fingerprint for the experimental idempotent invoice endpoint.
 public static class InvoiceRequestFingerprint
 {
     public static string Calculate(CreateInvoiceRequest request)
