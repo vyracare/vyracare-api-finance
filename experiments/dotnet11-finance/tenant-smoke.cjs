@@ -44,5 +44,17 @@ async function request(path, bearer, method='GET', body) {
   assert((await request(invoices,b)).body.length===0, 'cross-tenant invoices');
   assert((await request(`${invoices}/${result.body[0].id}/status`,b,'PATCH',{status:'Paid'})).status===404, 'cross-tenant invoice update');
   assert((await request(`${invoices}/${result.body[0].id}/status`,a,'PATCH',{status:'Paid'})).status===200, 'owner invoice update');
+  const concurrent=await Promise.all(Array.from({length:20}, (_,index) => {
+    const tenant=index<10 ? a : b;
+    const amount=(index%10+1)/100;
+    return request(entries,tenant,'POST',{...entry,amount,description:`Concurrent synthetic ${index}`});
+  }));
+  assert(concurrent.every(item=>item.status===201 && item.body?.id), 'concurrent entry creation');
+  assert(new Set(concurrent.map(item=>item.body.id)).size===20, 'distinct concurrent entries');
+  for (const tenant of [a,b]) {
+    const listed=await request(`${entries}?month=${month}&search=Concurrent%20synthetic`,tenant);
+    assert(listed.status===200 && listed.body.length===10, 'concurrent tenant entry count');
+    assert(listed.body.reduce((sum,item)=>sum+Math.round(item.amount*100),0)===55, 'concurrent tenant cents');
+  }
   console.log('Synthetic finance permissions, amounts and tenant isolation smoke passed');
 })().catch(error=>{console.error(error.message);process.exitCode=1;});
