@@ -88,6 +88,22 @@ public sealed class MongoFinanceRepository : IFinanceRepository, IAtomicInvoiceR
         return invoice;
     }
 
+    private string InvoiceReceiptId(Guid operationId)
+    {
+        if (operationId == Guid.Empty || string.IsNullOrWhiteSpace(_tenantId))
+            throw new ArgumentException("An operation ID and tenant are required.");
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+            JsonSerializer.Serialize(new[] { _tenantId, operationId.ToString("D") })))).ToLowerInvariant();
+    }
+
+    public async Task<IReadOnlyList<Invoice>?> FindAsync(Guid operationId, CancellationToken cancellationToken)
+    {
+        var receiptId = InvoiceReceiptId(operationId);
+        var receipt = await _invoiceBatches.Find(item => item.Id == receiptId && item.TenantId == _tenantId)
+            .FirstOrDefaultAsync(cancellationToken);
+        return receipt?.Invoices.Select(ToDomain).ToList();
+    }
+
     public async Task<IReadOnlyList<Invoice>> CreateAsync(Guid operationId, string payloadHash,
         IReadOnlyList<Invoice> invoices, CancellationToken cancellationToken)
     {
@@ -98,8 +114,7 @@ public sealed class MongoFinanceRepository : IFinanceRepository, IAtomicInvoiceR
         if (invoices is null || invoices.Count is < 1 or > 60)
             throw new ArgumentException("A batch must contain between 1 and 60 invoices.");
 
-        var receiptId = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
-            JsonSerializer.Serialize(new[] { _tenantId, operationId.ToString("D") })))).ToLowerInvariant();
+        var receiptId = InvoiceReceiptId(operationId);
         var documents = invoices.Select(invoice =>
         {
             var document = ToDocument(invoice);

@@ -94,6 +94,22 @@ public sealed class FinanceController : ControllerBase
         catch (ArgumentException exception) { return BadRequest(new { message = exception.Message }); }
     }
 
+    // A missing receipt does not prove that an earlier request cannot still commit.
+    [HttpGet("invoices/operations/{operationId}")]
+    [Authorize(Policy = FinanceAccess.ManagePolicy)]
+    public async Task<IActionResult> FindInvoiceOperation(
+        string operationId,
+        [FromServices] FinanceService service,
+        [FromServices] IAtomicInvoiceRepository atomicRepository,
+        CancellationToken cancellationToken)
+    {
+        Response.Headers.CacheControl = "no-store";
+        if (!Guid.TryParseExact(operationId, "D", out var id) || id == Guid.Empty)
+            return BadRequest(new { message = "Chave de idempotencia invalida." });
+        var invoices = await service.FindInvoiceOperationAsync(id, atomicRepository, cancellationToken);
+        return invoices is null ? NotFound() : Ok(invoices);
+    }
+
     [HttpPatch("invoices/{id}/status")]
     [Authorize(Policy = FinanceAccess.ManagePolicy)]
     public async Task<IActionResult> UpdateInvoiceStatus(

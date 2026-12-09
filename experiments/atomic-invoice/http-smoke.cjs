@@ -1,8 +1,8 @@
 const crypto = require('node:crypto');
 const key = 'synthetic-finance-atomic-never-use-for-real';
-function token(tenant) {
+function token(tenant, role = 'Owner') {
   const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
-  const input = `${encode({alg:'HS256',typ:'JWT'})}.${encode({sub:'synthetic-user',iss:'synthetic',aud:'synthetic',exp:Math.floor(Date.now()/1000)+600,tenant_id:tenant,membership_id:'synthetic',tenant_role:'Owner'})}`;
+  const input = `${encode({alg:'HS256',typ:'JWT'})}.${encode({sub:'synthetic-user',iss:'synthetic',aud:'synthetic',exp:Math.floor(Date.now()/1000)+600,tenant_id:tenant,membership_id:'synthetic',tenant_role:role})}`;
   return `${input}.${crypto.createHmac('sha256',key).update(input).digest('base64url')}`;
 }
 async function request(tenant, operationId, body) {
@@ -11,6 +11,12 @@ async function request(tenant, operationId, body) {
   const response = await fetch('http://127.0.0.1:51904/api/finance/invoices', {method:'POST',headers,body:JSON.stringify(body)});
   const text = await response.text();
   return {status:response.status,body:text ? JSON.parse(text) : null};
+}
+async function lookup(tenant, operationId, role = 'Owner') {
+  const response = await fetch(`http://127.0.0.1:51904/api/finance/invoices/operations/${operationId}`,
+    {headers:{authorization:`Bearer ${token(tenant, role)}`}});
+  const text = await response.text();
+  return {status:response.status,body:text ? JSON.parse(text) : null,cache:response.headers.get('cache-control')};
 }
 (async () => {
   let ready = false;
@@ -28,10 +34,19 @@ async function request(tenant, operationId, body) {
     console.log('Unsupported transaction failed closed without invoices');
     return;
   }
+  assert((await lookup('synthetic-a',operationId)).status===404, 'unknown operation');
+  assert((await lookup('synthetic-a','invalid')).status===400, 'invalid operation lookup');
+  const anonymous = await fetch(`http://127.0.0.1:51904/api/finance/invoices/operations/${operationId}`);
+  assert(anonymous.status===401, 'anonymous lookup');
+  assert((await lookup('synthetic-a',operationId,'Member')).status===403, 'member lookup');
   const concurrent = await Promise.all(Array.from({length:8},()=>request('synthetic-a',operationId,body)));
   assert(concurrent.every(item=>item.status===201 && item.body?.length===3), `concurrent status: ${concurrent.map(x=>x.status)}`);
   const ids = concurrent[0].body.map(item=>item.id).join(',');
   assert(concurrent.every(item=>item.body.map(invoice=>invoice.id).join(',')===ids), 'retry returned different invoices');
+  const recovered = await lookup('synthetic-a',operationId);
+  assert(recovered.status===200 && recovered.body.map(item=>item.id).join(',')===ids, 'committed operation lookup');
+  assert(recovered.cache==='no-store', 'lookup cache policy');
+  assert((await lookup('synthetic-b',operationId)).status===404, 'lookup tenant isolation');
   assert(concurrent[0].body.map(item=>Math.round(item.amount*100)).join(',')==='3333,3333,3335', 'installment cents');
   assert((await request('synthetic-a',operationId,{...body,amount:100.02})).status===409, 'different payload conflict');
   assert((await request('synthetic-a','invalid-key',body)).status===400, 'invalid key');

@@ -91,6 +91,13 @@ public sealed class FinanceService
         return result.Select(ToResponse).ToArray();
     }
 
+    public async Task<IReadOnlyCollection<InvoiceResponse>?> FindInvoiceOperationAsync(
+        Guid operationId, IAtomicInvoiceRepository repository, CancellationToken cancellationToken)
+    {
+        var invoices = await repository.FindAsync(operationId, cancellationToken);
+        return invoices?.Select(ToResponse).ToArray();
+    }
+
     private static List<Invoice> BuildInvoiceBatch(CreateInvoiceRequest request)
     {
         ValidateAmountAndDescription(request.Amount, request.Description);
