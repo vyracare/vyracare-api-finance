@@ -59,7 +59,7 @@ jobs:
           dotnet bin/Release/net10.0/Vyracare.Api.Finance.dll > /tmp/atomic-invoice-pilot.log 2>&1 &
           app_pid=$!
           trap 'kill "$app_pid" 2>/dev/null || true; wait "$app_pid" 2>/dev/null || true' EXIT
-          node experiments/atomic-invoice/http-smoke.cjs
+          if ! node experiments/atomic-invoice/http-smoke.cjs; then cat /tmp/atomic-invoice-pilot.log; exit 1; fi
       - name: Test unsupported transactions fail without partial data
         env:
           ASPNETCORE_URLS: http://127.0.0.1:51904
@@ -75,7 +75,7 @@ jobs:
           dotnet bin/Release/net10.0/Vyracare.Api.Finance.dll > /tmp/atomic-standalone-pilot.log 2>&1 &
           app_pid=$!
           trap 'kill "$app_pid" 2>/dev/null || true; wait "$app_pid" 2>/dev/null || true' EXIT
-          node experiments/atomic-invoice/http-smoke.cjs
+          if ! node experiments/atomic-invoice/http-smoke.cjs; then cat /tmp/atomic-standalone-pilot.log; exit 1; fi
       - name: Remove disposable MongoDB
         if: always()
         run: docker rm -f synthetic-finance-atomic synthetic-finance-standalone >/dev/null 2>&1 || true
