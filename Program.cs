@@ -27,7 +27,9 @@ builder.Services.AddScoped(sp =>
     var options = sp.GetRequiredService<IOptions<MongoOptions>>().Value;
     return sp.GetRequiredService<IMongoClient>().GetDatabase(options.Database);
 });
-builder.Services.AddScoped<IFinanceRepository, MongoFinanceRepository>();
+builder.Services.AddScoped<MongoFinanceRepository>();
+builder.Services.AddScoped<IFinanceRepository>(sp => sp.GetRequiredService<MongoFinanceRepository>());
+builder.Services.AddScoped<IAtomicInvoiceRepository>(sp => sp.GetRequiredService<MongoFinanceRepository>());
 builder.Services.AddScoped<FinanceService>();
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ITenantContext, HttpTenantContext>();
