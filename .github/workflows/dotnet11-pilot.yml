@@ -9,6 +9,15 @@ jobs:
   tests:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      mongo:
+        image: mongo@sha256:41e8195b2791692695e1dc9bd21cd51d0a3af05fff8ace9304a5c1acf94f1ae1
+        ports: ['27017:27017']
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ping:1})'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,6 +33,20 @@ jobs:
           done
       - name: Run tests
         run: dotnet test Vyracare.Api.Finance.Tests/Vyracare.Api.Finance.Tests.csproj -c Release
+      - name: Test finance permissions, amounts and tenant isolation with synthetic MongoDB
+        env:
+          ASPNETCORE_URLS: http://127.0.0.1:51903
+          Mongo__ConnectionString: mongodb://127.0.0.1:27017
+          Mongo__Database: synthetic_finance_pilot
+          Jwt__Key: synthetic-finance-pilot-key-never-use-for-real
+          Jwt__Issuer: synthetic
+          Jwt__Audience: synthetic
+        run: |
+          set -euo pipefail
+          dotnet run --no-build -c Release --project Vyracare.Api.Finance.csproj > /tmp/finance-pilot.log 2>&1 &
+          app_pid=$!
+          trap 'kill "$app_pid" 2>/dev/null || true' EXIT
+          node experiments/dotnet11-finance/tenant-smoke.cjs
   synthetic-package:
     uses: vyracare/vyracare-infra-pipes-dot-net/.github/workflows/ci-dotnet11-synthetic.yml@1a93ce6420147d190b1b57928a86e3281e999158
     with:
