@@ -53,3 +53,30 @@ jobs:
       project-path: Vyracare.Api.Finance.csproj
       assembly-name: Vyracare.Api.Finance
       infrastructure-revision: 1a93ce6420147d190b1b57928a86e3281e999158
+  transaction-proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test synthetic transaction on disposable MongoDB replica set
+        run: |
+          set -euo pipefail
+          name="finance-tx-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+          docker run -d --name "$name" mongo@sha256:41e8195b2791692695e1dc9bd21cd51d0a3af05fff8ace9304a5c1acf94f1ae1 --replSet rs0 --bind_ip_all >/dev/null
+          ready=false
+          for attempt in $(seq 1 30); do
+            if docker exec "$name" mongosh --quiet --eval 'db.adminCommand({ping:1}).ok' | grep -q 1; then ready=true; break; fi
+            sleep 2
+          done
+          if [ "$ready" != true ]; then echo 'MongoDB did not start' >&2; exit 1; fi
+          docker exec "$name" mongosh --quiet --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"localhost:27017"}]})' >/dev/null
+          primary=false
+          for attempt in $(seq 1 30); do
+            if docker exec "$name" mongosh --quiet --eval 'db.hello().isWritablePrimary' | grep -q true; then primary=true; break; fi
+            sleep 2
+          done
+          if [ "$primary" != true ]; then echo 'Replica set did not elect a primary' >&2; exit 1; fi
+          docker exec -i "$name" mongosh --quiet --file /dev/stdin < experiments/dotnet11-finance/transaction-proof.js
