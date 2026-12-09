@@ -108,9 +108,9 @@ public sealed class MongoFinanceRepository : IFinanceRepository, IAtomicInvoiceR
             return document;
         }).ToList();
 
-        using var session = await _client.StartSessionAsync(cancellationToken: cancellationToken);
         try
         {
+            using var session = await _client.StartSessionAsync(cancellationToken: cancellationToken);
             var result = await session.WithTransactionAsync(async (transaction, token) =>
             {
                 var previous = await _invoiceBatches.Find(transaction, item => item.Id == receiptId)
@@ -132,6 +132,10 @@ public sealed class MongoFinanceRepository : IFinanceRepository, IAtomicInvoiceR
             return result;
         }
         catch (MongoCommandException exception) when (exception.Code == 20 || exception.Code == 303)
+        {
+            throw new InvoiceTransactionUnavailableException(exception);
+        }
+        catch (NotSupportedException exception)
         {
             throw new InvoiceTransactionUnavailableException(exception);
         }
