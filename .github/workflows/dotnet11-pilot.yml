@@ -1,7 +1,7 @@
 name: .NET 11 finance pilot (no deployment)
 on:
   push:
-    branches: [experiment/dotnet11-finance]
+    branches: [experiment/dotnet11-finance, experiment/finance-dotnet11-security]
   workflow_dispatch:
 permissions:
   contents: read
@@ -24,7 +24,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          dotnet-version: 11.0.100
+          dotnet-version: 11.0.101
       - name: Audit dependencies
         run: |
           set -euo pipefail
@@ -48,11 +48,11 @@ jobs:
           trap 'kill "$app_pid" 2>/dev/null || true' EXIT
           node experiments/dotnet11-finance/tenant-smoke.cjs
   synthetic-package:
-    uses: vyracare/vyracare-infra-pipes-dot-net/.github/workflows/ci-dotnet11-synthetic.yml@1a93ce6420147d190b1b57928a86e3281e999158
+    uses: vyracare/vyracare-infra-pipes-dot-net/.github/workflows/ci-dotnet11-synthetic.yml@e0075f21cd67cb7ccc7da5d4ca9800c705375404
     with:
       project-path: Vyracare.Api.Finance.csproj
       assembly-name: Vyracare.Api.Finance
-      infrastructure-revision: 1a93ce6420147d190b1b57928a86e3281e999158
+      infrastructure-revision: e0075f21cd67cb7ccc7da5d4ca9800c705375404
   transaction-proof:
     runs-on: ubuntu-latest
     timeout-minutes: 10
