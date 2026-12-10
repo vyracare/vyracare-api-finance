@@ -25,4 +25,6 @@ public sealed class FinanceOptions
 {
     public const string SectionName = "Finance";
     public string TimeZone { get; set; } = "America/Sao_Paulo";
+    // Disabled until compatible clients, CORS and rollout are verified.
+    public bool RequireInvoiceClientV2 { get; set; }
 }
