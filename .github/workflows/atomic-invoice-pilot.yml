@@ -1,7 +1,7 @@
 name: Atomic invoice persistence pilot (no deployment)
 on:
   push:
-    branches: [experiment/atomic-invoice]
+    branches: [experiment/atomic-invoice, feature/invoice-commit-failpoint]
   workflow_dispatch:
 permissions:
   contents: read
@@ -76,6 +76,35 @@ jobs:
           app_pid=$!
           trap 'kill "$app_pid" 2>/dev/null || true; wait "$app_pid" 2>/dev/null || true' EXIT
           if ! node experiments/atomic-invoice/http-smoke.cjs; then cat /tmp/atomic-standalone-pilot.log; exit 1; fi
+      - name: Test ambiguous commit retry on isolated failpoint server
+        env:
+          SYNTHETIC_MONGO_FAILPOINTS: '1'
+          SYNTHETIC_MONGO_FAILPOINT_URI: mongodb://127.0.0.1:27019/?directConnection=true
+          AWS_EC2_METADATA_DISABLED: 'true'
+        run: |
+          set -euo pipefail
+          docker run -d --name synthetic-finance-failpoint --network host mongo@sha256:41e8195b2791692695e1dc9bd21cd51d0a3af05fff8ace9304a5c1acf94f1ae1 --replSet rsfail --bind_ip 127.0.0.1 --port 27019 --setParameter enableTestCommands=1 >/dev/null
+          ready=false
+          for attempt in $(seq 1 30); do
+            if docker exec synthetic-finance-failpoint mongosh --port 27019 --quiet --eval 'db.adminCommand({ping:1}).ok' | grep -q 1; then ready=true; break; fi
+            sleep 2
+          done
+          test "$ready" = true
+          docker exec synthetic-finance-failpoint mongosh --port 27019 --quiet --eval 'rs.initiate({_id:"rsfail",members:[{_id:0,host:"localhost:27019"}]})' >/dev/null
+          ready=false
+          for attempt in $(seq 1 30); do
+            if docker exec synthetic-finance-failpoint mongosh --port 27019 --quiet --eval 'db.hello().isWritablePrimary' | grep -q true; then ready=true; break; fi
+            sleep 2
+          done
+          test "$ready" = true
+          dotnet test Vyracare.Api.Finance.Tests/Vyracare.Api.Finance.Tests.csproj -c Release --filter FullyQualifiedName~UnknownCommitResultIsRetriedWithoutDuplicatingBatch --logger 'trx;LogFileName=failpoint.trx' --results-directory "$RUNNER_TEMP/failpoint-results"
+          python3 - "$RUNNER_TEMP/failpoint-results/failpoint.trx" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+          results = ET.parse(sys.argv[1]).getroot().findall('.//{*}UnitTestResult')
+          if len(results) != 1 or results[0].get('outcome') != 'Passed':
+              raise SystemExit('The failpoint test must run and pass; skipped tests are not accepted')
+          PY
       - name: Remove disposable MongoDB
         if: always()
-        run: docker rm -f synthetic-finance-atomic synthetic-finance-standalone >/dev/null 2>&1 || true
+        run: docker rm -f synthetic-finance-atomic synthetic-finance-standalone synthetic-finance-failpoint >/dev/null 2>&1 || true
