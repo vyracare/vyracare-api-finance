@@ -23,3 +23,14 @@ node lambda-probe.cjs --dev-only --execute
 ```
 
 This test invokes a temporary copy of the deployed code directly; it does not use the deployed Lambda alias, API Gateway, real user authentication, CORS, a browser, or Android WebView. It does not test ambiguous commit results or staging and production. CloudTrail and normal account audit records may remain. AWS credentials, connection strings and presigned URLs must not be logged.
+
+
+## Temporary API Gateway probe
+
+`gateway-probe.cjs` runs only with `--dev-only --execute`. It copies and hash-checks the dev `live` Lambda package, creates a temporary function with an independently generated synthetic signing key, and provisions a temporary HTTP API. The gateway's CORS allows only the synthetic test origin; its Lambda authorization still verifies the JWT. Three requests use the same operation key and a random synthetic tenant in the existing dev database. The probe checks CORS, idempotency, receipt recovery and tenant isolation, then removes only documents matching the verified synthetic tenant, receipt ID and description in a transaction. It deletes only the verified temporary gateway, Lambda and log group. If cleanup cannot be verified it reports synthetic identifiers and exits with failure.
+
+```sh
+node gateway-probe.cjs --dev-only --execute
+```
+
+This invokes a temporary gateway and Lambda, not the deployed gateway or alias. It uses synthetic JWTs, not real user accounts, and does not test a browser, Android WebView or failure during Mongo commit. AWS audit records may remain. Do not print JWTs, database credentials or the presigned code URL.
