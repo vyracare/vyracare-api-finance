@@ -23,6 +23,7 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: node --check probe.cjs
       - run: node --check lambda-probe.cjs
+      - run: node --check gateway-probe.cjs
       - name: Reject missing execution options without AWS access
         env:
           AWS_EC2_METADATA_DISABLED: 'true'
@@ -39,3 +40,11 @@ jobs:
           set -euo pipefail
           if node lambda-probe.cjs > "$RUNNER_TEMP/lambda-probe-guard.log" 2>&1; then exit 1; fi
           grep -F 'Explicit --dev-only --execute required' "$RUNNER_TEMP/lambda-probe-guard.log"
+
+      - name: Reject Gateway probe without explicit options
+        env:
+          AWS_EC2_METADATA_DISABLED: 'true'
+        run: |
+          set -euo pipefail
+          if node gateway-probe.cjs > "$RUNNER_TEMP/gateway-probe-guard.log" 2>&1; then exit 1; fi
+          grep -F 'Explicit --dev-only --execute required' "$RUNNER_TEMP/gateway-probe-guard.log"
