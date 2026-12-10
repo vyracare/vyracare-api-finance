@@ -28,6 +28,18 @@ public sealed class CommitFailpointFactAttribute : FactAttribute
             Skip = "Requires the dedicated disposable MongoDB failpoint server.";
     }
 }
+// The proxy is permitted only on the dedicated loopback test port and test database.
+public sealed class CommitReplyDropFactAttribute : FactAttribute
+{
+    public CommitReplyDropFactAttribute()
+    {
+        var database = Environment.GetEnvironmentVariable("SYNTHETIC_PROXY_DB") ?? string.Empty;
+        if (Environment.GetEnvironmentVariable("SYNTHETIC_PROXY_ENABLED") != "1" ||
+            Environment.GetEnvironmentVariable("SYNTHETIC_PROXY_URI") != "mongodb://127.0.0.1:27020/?directConnection=true" ||
+            !System.Text.RegularExpressions.Regex.IsMatch(database, "^atomic_proxy_[0-9a-f]{32}$"))
+            Skip = "Requires the dedicated disposable MongoDB response-loss proxy.";
+    }
+}
 public sealed class AtomicInvoiceRepositoryTests
 {
     private sealed class Tenant(string id) : ITenantContext
@@ -155,5 +167,33 @@ public sealed class AtomicInvoiceRepositoryTests
             await admin.RunCommandAsync<BsonDocument>(new BsonDocument { { "configureFailPoint", "failCommand" }, { "mode", "off" } });
             await client.DropDatabaseAsync(name);
         }
+    }
+
+    [CommitReplyDropFact]
+    public async Task CommittedBatchSurvivesLostCommitResponseWithoutDuplicates()
+    {
+        var settings = MongoClientSettings.FromConnectionString(Environment.GetEnvironmentVariable("SYNTHETIC_PROXY_URI"));
+        var commitAttempts = 0;
+        settings.ClusterConfigurator = cluster => cluster.Subscribe<CommandStartedEvent>(command =>
+        {
+            if (command.CommandName == "commitTransaction") Interlocked.Increment(ref commitAttempts);
+        });
+        var client = new MongoClient(settings);
+        var name = Environment.GetEnvironmentVariable("SYNTHETIC_PROXY_DB")!;
+        var database = client.GetDatabase(name);
+        try
+        {
+            await database.CreateCollectionAsync("invoices");
+            await database.CreateCollectionAsync("invoice_batch_receipts");
+            var repository = new MongoFinanceRepository(database, new Tenant("synthetic"));
+            var key = Guid.NewGuid();
+            var created = await repository.CreateAsync(key, new string('a', 64), Batch(), CancellationToken.None);
+            Assert.True(commitAttempts >= 2, "The dropped commit response must cause a retry.");
+            var replay = await repository.CreateAsync(key, new string('a', 64), Batch(), CancellationToken.None);
+            Assert.Equal(created.Select(invoice => invoice.Id), replay.Select(invoice => invoice.Id));
+            Assert.Equal(3, await database.GetCollection<BsonDocument>("invoices").CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty));
+            Assert.Equal(1, await database.GetCollection<BsonDocument>("invoice_batch_receipts").CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty));
+        }
+        finally { await client.DropDatabaseAsync(name); }
     }
 }
