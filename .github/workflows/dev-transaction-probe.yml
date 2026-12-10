@@ -1,0 +1,50 @@
+name: Development transaction probe guard
+on:
+  push:
+    branches: ['feature/dev-transaction-probe']
+  pull_request:
+    paths: ['experiments/dev-transaction-probe/**', '.github/workflows/dev-transaction-probe.yml']
+permissions:
+  contents: read
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: experiments/dev-transaction-probe
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.15.0'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node --check probe.cjs
+      - run: node --check lambda-probe.cjs
+      - run: node --check gateway-probe.cjs
+      - name: Reject missing execution options without AWS access
+        env:
+          AWS_EC2_METADATA_DISABLED: 'true'
+        run: |
+          set -euo pipefail
+          if node probe.cjs > "$RUNNER_TEMP/probe-guard.log" 2>&1; then exit 1; fi
+          grep -F 'Explicit --dev-only --execute is required' "$RUNNER_TEMP/probe-guard.log"
+          if node probe.cjs --dev-only > "$RUNNER_TEMP/probe-guard.log" 2>&1; then exit 1; fi
+          grep -F 'Explicit --dev-only --execute is required' "$RUNNER_TEMP/probe-guard.log"
+      - name: Reject Lambda probe without explicit options
+        env:
+          AWS_EC2_METADATA_DISABLED: 'true'
+        run: |
+          set -euo pipefail
+          if node lambda-probe.cjs > "$RUNNER_TEMP/lambda-probe-guard.log" 2>&1; then exit 1; fi
+          grep -F 'Explicit --dev-only --execute required' "$RUNNER_TEMP/lambda-probe-guard.log"
+
+      - name: Reject Gateway probe without explicit options
+        env:
+          AWS_EC2_METADATA_DISABLED: 'true'
+        run: |
+          set -euo pipefail
+          if node gateway-probe.cjs > "$RUNNER_TEMP/gateway-probe-guard.log" 2>&1; then exit 1; fi
+          grep -F 'Explicit --dev-only --execute required' "$RUNNER_TEMP/gateway-probe-guard.log"
