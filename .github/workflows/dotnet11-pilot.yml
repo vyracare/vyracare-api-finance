@@ -1,0 +1,82 @@
+name: .NET 11 finance pilot (no deployment)
+on:
+  push:
+    branches: [experiment/dotnet11-finance]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mongo:
+        image: mongo@sha256:41e8195b2791692695e1dc9bd21cd51d0a3af05fff8ace9304a5c1acf94f1ae1
+        ports: ['27017:27017']
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ping:1})'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 11.0.100
+      - name: Audit dependencies
+        run: |
+          set -euo pipefail
+          for project in Vyracare.Api.Finance.csproj Vyracare.Api.Finance.Tests/Vyracare.Api.Finance.Tests.csproj; do
+            dotnet restore "$project" --force -p:NuGetAudit=true -p:NuGetAuditMode=all -p:NuGetAuditLevel=low -warnaserror:NU1900,NU1901,NU1902,NU1903,NU1904,NU1905
+          done
+      - name: Run tests
+        run: dotnet test Vyracare.Api.Finance.Tests/Vyracare.Api.Finance.Tests.csproj -c Release
+      - name: Test finance permissions, amounts and tenant isolation with synthetic MongoDB
+        env:
+          ASPNETCORE_URLS: http://127.0.0.1:51903
+          Mongo__ConnectionString: mongodb://127.0.0.1:27017
+          Mongo__Database: synthetic_finance_pilot
+          Jwt__Key: synthetic-finance-pilot-key-never-use-for-real
+          Jwt__Issuer: synthetic
+          Jwt__Audience: synthetic
+        run: |
+          set -euo pipefail
+          dotnet run --no-build -c Release --project Vyracare.Api.Finance.csproj > /tmp/finance-pilot.log 2>&1 &
+          app_pid=$!
+          trap 'kill "$app_pid" 2>/dev/null || true' EXIT
+          node experiments/dotnet11-finance/tenant-smoke.cjs
+  synthetic-package:
+    uses: vyracare/vyracare-infra-pipes-dot-net/.github/workflows/ci-dotnet11-synthetic.yml@1a93ce6420147d190b1b57928a86e3281e999158
+    with:
+      project-path: Vyracare.Api.Finance.csproj
+      assembly-name: Vyracare.Api.Finance
+      infrastructure-revision: 1a93ce6420147d190b1b57928a86e3281e999158
+  transaction-proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test synthetic transaction on disposable MongoDB replica set
+        run: |
+          set -euo pipefail
+          name="finance-tx-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+          docker run -d --name "$name" mongo@sha256:41e8195b2791692695e1dc9bd21cd51d0a3af05fff8ace9304a5c1acf94f1ae1 --replSet rs0 --bind_ip_all >/dev/null
+          ready=false
+          for attempt in $(seq 1 30); do
+            if docker exec "$name" mongosh --quiet --eval 'db.adminCommand({ping:1}).ok' | grep -q 1; then ready=true; break; fi
+            sleep 2
+          done
+          if [ "$ready" != true ]; then echo 'MongoDB did not start' >&2; exit 1; fi
+          docker exec "$name" mongosh --quiet --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"localhost:27017"}]})' >/dev/null
+          primary=false
+          for attempt in $(seq 1 30); do
+            if docker exec "$name" mongosh --quiet --eval 'db.hello().isWritablePrimary' | grep -q true; then primary=true; break; fi
+            sleep 2
+          done
+          if [ "$primary" != true ]; then echo 'Replica set did not elect a primary' >&2; exit 1; fi
+          docker exec -i "$name" mongosh --quiet --file /dev/stdin < experiments/dotnet11-finance/transaction-proof.js
