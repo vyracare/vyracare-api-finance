@@ -22,6 +22,7 @@ jobs:
           node-version: '24.15.0'
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: node --check probe.cjs
+      - run: node --check lambda-probe.cjs
       - name: Reject missing execution options without AWS access
         env:
           AWS_EC2_METADATA_DISABLED: 'true'
@@ -31,3 +32,10 @@ jobs:
           grep -F 'Explicit --dev-only --execute is required' "$RUNNER_TEMP/probe-guard.log"
           if node probe.cjs --dev-only > "$RUNNER_TEMP/probe-guard.log" 2>&1; then exit 1; fi
           grep -F 'Explicit --dev-only --execute is required' "$RUNNER_TEMP/probe-guard.log"
+      - name: Reject Lambda probe without explicit options
+        env:
+          AWS_EC2_METADATA_DISABLED: 'true'
+        run: |
+          set -euo pipefail
+          if node lambda-probe.cjs > "$RUNNER_TEMP/lambda-probe-guard.log" 2>&1; then exit 1; fi
+          grep -F 'Explicit --dev-only --execute required' "$RUNNER_TEMP/lambda-probe-guard.log"
