@@ -450,16 +450,22 @@ const receiptId = crypto
   } finally {
     if (apiAttempted && !apiCreated) {
       try {
-        const found = call([
-          "apigatewayv2",
-          "get-apis",
-          "--region",
-          "us-east-1",
-        ]).Items.filter((x) => x.Name === apiName && x.Description === marker);
-        if (found.length === 1) {
-          apiId = found[0].ApiId;
-          apiCreated = true;
-        } else if (found.length > 1) throw Error("Ambiguous");
+        let found = [];
+        for (let attempt = 0; attempt < 5 && found.length === 0; attempt++) {
+          found = call([
+            "apigatewayv2",
+            "get-apis",
+            "--region",
+            "us-east-1",
+          ]).Items.filter(
+            (item) => item.Name === apiName && item.Description === marker,
+          );
+          if (!found.length) await pause(1000);
+        }
+        if (found.length !== 1)
+          throw Error("Gateway creation outcome unconfirmed");
+        apiId = found[0].ApiId;
+        apiCreated = true;
       } catch {
         console.error(
           JSON.stringify({
@@ -524,14 +530,19 @@ const receiptId = crypto
     }
     if (functionAttempted && !functionCreated) {
       try {
-        const found = call([
-          "lambda",
-          "list-functions",
-          "--region",
-          "us-east-1",
-        ]).Functions.find((x) => x.FunctionName === functionName);
-        if (found && found.Description === marker) functionCreated = true;
-        else if (found) throw Error("Function identity mismatch");
+        let found;
+        for (let attempt = 0; attempt < 5 && !found; attempt++) {
+          found = call([
+            "lambda",
+            "list-functions",
+            "--region",
+            "us-east-1",
+          ]).Functions.find((item) => item.FunctionName === functionName);
+          if (!found) await pause(1000);
+        }
+        if (!found || found.Description !== marker)
+          throw Error("Function creation outcome unconfirmed");
+        functionCreated = true;
       } catch {
         console.error(
           JSON.stringify({
@@ -690,7 +701,6 @@ const receiptId = crypto
         process.exitCode = 1;
       }
     }
-    if (!scopeVerified) dataClean = true;
     if (client) await client.close();
     if (
       path.dirname(path.resolve(dir)) === tempRoot &&
@@ -698,7 +708,7 @@ const receiptId = crypto
     )
       fs.rmSync(dir, { recursive: true, force: true });
     resourcesClean = cleanupFailures === 0;
-    if (dataClean && resourcesClean)
+    if (scopeVerified && dataClean && resourcesClean)
       console.log(
         JSON.stringify({
           status: "cleanup-verified",
