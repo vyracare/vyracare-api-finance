@@ -1,6 +1,8 @@
 using System.Globalization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
+using Vyracare.Api.Finance.Common.Configuration;
 using Vyracare.Api.Finance.Features.Finance.Shared.Domain;
 using Vyracare.Api.Finance.Common.Security;
 using Vyracare.Api.Finance.Features.Finance.Shared.Ports;
@@ -72,8 +74,14 @@ public sealed class FinanceController : ControllerBase
         [FromServices] FinanceService service,
         [FromServices] IAtomicInvoiceRepository atomicRepository,
         [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey,
+        [FromHeader(Name = "X-Invoice-Client-Version")] string? clientVersion,
+        [FromServices] IOptions<FinanceOptions> financeOptions,
         CancellationToken cancellationToken)
     {
+        if (financeOptions.Value.RequireInvoiceClientV2 && clientVersion != "2")
+            return StatusCode(StatusCodes.Status426UpgradeRequired, new { message = "Atualize o aplicativo para criar recebimentos." });
+        if (financeOptions.Value.RequireInvoiceClientV2 && string.IsNullOrWhiteSpace(idempotencyKey))
+            return BadRequest(new { message = "Chave de idempotencia obrigatoria." });
         try
         {
             IReadOnlyCollection<InvoiceResponse> invoices;
