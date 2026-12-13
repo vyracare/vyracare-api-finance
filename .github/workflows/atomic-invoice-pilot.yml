@@ -1,7 +1,7 @@
 name: Atomic invoice persistence pilot (no deployment)
 on:
   push:
-    branches: [experiment/atomic-invoice, feature/invoice-commit-failpoint, feature/invoice-commit-response-loss]
+    branches: [experiment/atomic-invoice, feature/invoice-commit-failpoint, feature/invoice-commit-response-loss, feature/invoice-client-v2-gate-http]
   workflow_dispatch:
 permissions:
   contents: read
@@ -63,6 +63,22 @@ jobs:
           app_pid=$!
           trap 'kill "$app_pid" 2>/dev/null || true; wait "$app_pid" 2>/dev/null || true' EXIT
           if ! node experiments/atomic-invoice/http-smoke.cjs; then cat /tmp/atomic-invoice-pilot.log; exit 1; fi
+      - name: Test version gate with synthetic MongoDB
+        env:
+          ASPNETCORE_URLS: http://127.0.0.1:51904
+          Mongo__ConnectionString: mongodb://127.0.0.1:27017/?directConnection=true
+          Mongo__Database: synthetic_version_gate
+          Jwt__Key: synthetic-finance-atomic-never-use-for-real
+          Jwt__Issuer: synthetic
+          Jwt__Audience: synthetic
+          Finance__RequireInvoiceClientV2: 'true'
+          AWS_EC2_METADATA_DISABLED: 'true'
+        run: |
+          set -euo pipefail
+          dotnet bin/Release/net10.0/Vyracare.Api.Finance.dll > /tmp/invoice-version-gate.log 2>&1 &
+          app_pid=$!
+          trap 'kill "$app_pid" 2>/dev/null || true; wait "$app_pid" 2>/dev/null || true' EXIT
+          if ! node experiments/atomic-invoice/version-gate-smoke.cjs; then cat /tmp/invoice-version-gate.log; exit 1; fi
       - name: Test unsupported transactions fail without partial data
         env:
           ASPNETCORE_URLS: http://127.0.0.1:51904
