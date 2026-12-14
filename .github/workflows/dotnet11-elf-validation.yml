@@ -1,16 +1,17 @@
 name: Validate .NET 11 real ELF package (no deployment)
 on:
   push:
-    branches: [experiment/dotnet11-real-elf-validation]
+    branches: [experiment/dotnet11-real-elf-validation, experiment/dotnet11-rie-tenant]
 permissions:
   contents: read
 jobs:
   package:
-    uses: vyracare/vyracare-infra-pipes-dot-net/.github/workflows/ci-dotnet11-synthetic.yml@d9084e51d4ae12b6020833d25c0953bab00629df
+    uses: vyracare/vyracare-infra-pipes-dot-net/.github/workflows/ci-dotnet11-synthetic.yml@883f889eda0a7e51ca6889d899a0205f09cfad5c
     with:
       project-path: Vyracare.Api.Finance.csproj
       assembly-name: Vyracare.Api.Finance
-      infrastructure-revision: d9084e51d4ae12b6020833d25c0953bab00629df
+      infrastructure-revision: 883f889eda0a7e51ca6889d899a0205f09cfad5c
       emulator-smoke: true
+      tenant-smoke: finance
       protected-path: /api/finance/entries
       protected-method: GET
