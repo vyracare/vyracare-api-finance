@@ -6,11 +6,11 @@ permissions:
   contents: read
 jobs:
   package:
-    uses: vyracare/vyracare-infra-pipes-dot-net/.github/workflows/ci-dotnet11-synthetic.yml@be225610eeac5aedd38908c1cedd888d39e00cc0
+    uses: vyracare/vyracare-infra-pipes-dot-net/.github/workflows/ci-dotnet11-synthetic.yml@328baeee9c9943c67fcc9ead26a86c91b6a0e277
     with:
       project-path: Vyracare.Api.Finance.csproj
       assembly-name: Vyracare.Api.Finance
-      infrastructure-revision: be225610eeac5aedd38908c1cedd888d39e00cc0
+      infrastructure-revision: 328baeee9c9943c67fcc9ead26a86c91b6a0e277
       emulator-smoke: true
       tenant-smoke: finance-concurrent
       protected-path: /api/finance/entries
