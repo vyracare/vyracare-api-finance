@@ -1,10 +1,13 @@
 name: Synthetic finance .NET 10 to 11 recovery in Lambda emulators
 on:
   push:
-    branches: [experiment/finance-rie-data-recovery]
+    branches: [experiment/finance-rie-data-recovery, experiment/dotnet11-finance]
     paths:
       - '**/*.cs'
       - '**/*.csproj'
+      - '**/Directory.Build.*'
+      - '**/Directory.Packages.props'
+      - 'global.json'
       - 'experiments/dotnet11-finance/rie-data-recovery.cjs'
       - '.github/workflows/dotnet-rie-data-recovery.yml'
 permissions:
