@@ -1,0 +1,89 @@
+name: Synthetic finance .NET 10 to 11 recovery in Lambda emulators
+on:
+  push:
+    branches: [experiment/finance-rie-data-recovery, experiment/dotnet11-finance]
+    paths:
+      - '**/*.cs'
+      - '**/*.csproj'
+      - '**/Directory.Build.*'
+      - '**/Directory.Packages.props'
+      - '**/appsettings*.json'
+      - '**/packages.lock.json'
+      - 'global.json'
+      - 'experiments/dotnet11-finance/rie-data-recovery.cjs'
+      - '.github/workflows/dotnet-rie-data-recovery.yml'
+permissions:
+  contents: read
+jobs:
+  recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 1c6c0ebfc46ec8a6402dd55a71acdca09d48cd83
+          path: baseline
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: vyracare/vyracare-infra-pipes-dot-net
+          ref: 047cdb3c094fa9cb20157faae880bdc02cb498e6
+          path: experimental-infra
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            10.0.404
+            11.0.101
+      - name: Check synthetic records after stopping the .NET 11 emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          network="finance-rie-recovery-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          mongo=''; old=''; newer=''
+          cleanup() {
+            for id in "$newer" "$old" "$mongo"; do if [ -n "$id" ]; then docker rm -f "$id" >/dev/null 2>&1 || true; fi; done
+            docker network rm "$network" >/dev/null 2>&1 || true
+            rm -rf "$work"
+          }
+          trap cleanup EXIT
+          dotnet publish baseline/Vyracare.Api.Finance.csproj -c Release -r linux-x64 --self-contained true -p:RuntimeFrameworkVersion=10.0.16 -o "$work/old"
+          dotnet publish candidate/Vyracare.Api.Finance.csproj -c Release -r linux-x64 --self-contained true -p:RuntimeFrameworkVersion=11.0.1 -o "$work/new"
+          python3 - "$work" <<'PY'
+          import json, pathlib, sys
+          for path,expected in [('old','10.0.16'),('new','11.0.1')]:
+              options=json.loads((pathlib.Path(sys.argv[1])/path/'Vyracare.Api.Finance.runtimeconfig.json').read_text())['runtimeOptions']
+              frameworks={item['name']:item['version'] for item in options.get('includedFrameworks',[])}
+              assert frameworks.get('Microsoft.NETCore.App') == expected, frameworks
+              assert frameworks.get('Microsoft.AspNetCore.App') == expected, frameworks
+          PY
+          docker build -f experimental-infra/infra-generic/Dockerfile.synthetic-icu -t finance-recovery-rie experimental-infra/infra-generic
+          mkdir -p "$work/icu" "$work/old-rie/lib"
+          docker run --rm --network none --entrypoint /bin/sh -v "$work/icu:/out" finance-recovery-rie -c 'for lib in libicudata libicui18n libicuuc; do cp -L "/usr/lib64/$lib.so.67" "/out/$lib.so.67"; done'
+          cp -a "$work/old/." "$work/old-rie/"
+          cp "$work/old/Vyracare.Api.Finance" "$work/old-rie/bootstrap"
+          chmod 755 "$work/old-rie/bootstrap"
+          cp "$work/icu/"*.so.67 "$work/old-rie/lib/"
+          python3 experimental-infra/infra-generic/stage_dotnet11_synthetic.py "$work/new" "$work/icu" "$work/new-rie" Vyracare.Api.Finance
+          docker pull mongo@sha256:41e8195b2791692695e1dc9bd21cd51d0a3af05fff8ace9304a5c1acf94f1ae1 >/dev/null
+          docker pull node@sha256:cc20f01f0ea153efb1ec65804424f45637920784bba93874171d228c386fcb5f >/dev/null
+          docker network create --internal "$network" >/dev/null
+          mongo="$(docker run -d --network "$network" --network-alias mongo mongo@sha256:41e8195b2791692695e1dc9bd21cd51d0a3af05fff8ace9304a5c1acf94f1ae1 --quiet)"
+          for name in old new; do
+            alias=rie-old; if [ "$name" = new ]; then alias=rie-candidate; fi
+            id="$(docker run -d --network "$network" --network-alias "$alias" -v "$work/$name-rie:/var/task:ro" \
+              -e 'DOTNET_SYSTEM_GLOBALIZATION_APPLOCALICU=67' -e 'Jwt__Key=synthetic-finance-pilot-key-never-use-for-real' \
+              -e 'Jwt__Issuer=synthetic' -e 'Jwt__Audience=synthetic' \
+              -e 'Mongo__ConnectionString=mongodb://mongo:27017/?serverSelectionTimeoutMS=5000' -e 'Mongo__Database=synthetic' finance-recovery-rie unused)"
+            if [ "$name" = old ]; then old="$id"; else newer="$id"; fi
+          done
+          docker run --rm --network "$network" -v "$PWD/candidate/experiments/dotnet11-finance:/scripts:ro" -v "$work:/evidence" node@sha256:cc20f01f0ea153efb1ec65804424f45637920784bba93874171d228c386fcb5f node /scripts/rie-data-recovery.cjs prepare || { docker logs "$old"; docker logs "$newer"; exit 1; }
+          docker stop "$newer" >/dev/null
+          test "$(docker inspect -f '{{.State.Running}}' "$newer")" = false
+          docker run --rm --network "$network" -v "$PWD/candidate/experiments/dotnet11-finance:/scripts:ro" -v "$work:/evidence:ro" node@sha256:cc20f01f0ea153efb1ec65804424f45637920784bba93874171d228c386fcb5f node /scripts/rie-data-recovery.cjs verify || { docker logs "$old"; exit 1; }
+          echo 'Synthetic custom runtimes only; AWS managed-runtime deployment and rollback were not tested.'
