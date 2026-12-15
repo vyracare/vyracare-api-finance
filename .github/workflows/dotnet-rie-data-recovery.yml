@@ -7,6 +7,8 @@ on:
       - '**/*.csproj'
       - '**/Directory.Build.*'
       - '**/Directory.Packages.props'
+      - '**/appsettings*.json'
+      - '**/packages.lock.json'
       - 'global.json'
       - 'experiments/dotnet11-finance/rie-data-recovery.cjs'
       - '.github/workflows/dotnet-rie-data-recovery.yml'
