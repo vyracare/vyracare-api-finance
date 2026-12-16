@@ -30,6 +30,7 @@ jobs:
       lambda-handler: Vyracare.Api.Finance
       route-base-path: api/finance
       cors-extra-allow-headers: '["idempotency-key","x-invoice-client-version"]'
+      cors-allow-origins: '["https://d2ukbrzje889m2.cloudfront.net","https://localhost"]'
     secrets: inherit
   open-pr-main:
     runs-on: ubuntu-latest
