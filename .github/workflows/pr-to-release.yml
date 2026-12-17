@@ -20,7 +20,10 @@ jobs:
       lambda-function-name: vyracare-api-finance
       lambda-handler: Vyracare.Api.Finance
       route-base-path: api/finance
+      finance-invoice-v2-dev-tenant: ${{ vars.FINANCE_INVOICE_V2_DEV_TENANT }}
+      finance-invoice-pause-dev-tenant: ${{ vars.FINANCE_INVOICE_PAUSE_DEV_TENANT }}
       cors-extra-allow-headers: '["idempotency-key","x-invoice-client-version"]'
+      cors-allow-origins: '["https://dnhcnj7sdnfel.cloudfront.net","https://localhost"]'
     secrets: inherit
   create-release-branch:
     runs-on: ubuntu-latest
