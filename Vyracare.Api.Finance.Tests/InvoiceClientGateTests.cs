@@ -1,6 +1,7 @@
 ﻿using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using Vyracare.Api.Finance.Common.Configuration;
+using Vyracare.Api.Finance.Common.Tenancy;
 using Vyracare.Api.Finance.Features.Finance;
 using Xunit;
 
@@ -17,7 +18,7 @@ public sealed class InvoiceClientGateTests
     {
         var controller = new FinanceController();
         var result = await controller.CreateInvoice(null!, null!, null!, null, version,
-            Options.Create(new FinanceOptions { RequireInvoiceClientV2 = true }), CancellationToken.None);
+            Options.Create(new FinanceOptions { RequireInvoiceClientV2 = true }), new TestTenantContext("tenant-a"), CancellationToken.None);
         Assert.Equal(426, Assert.IsType<ObjectResult>(result).StatusCode);
     }
 
@@ -29,7 +30,7 @@ public sealed class InvoiceClientGateTests
     {
         var controller = new FinanceController();
         var result = await controller.CreateInvoice(null!, null!, null!, key, "2",
-            Options.Create(new FinanceOptions { RequireInvoiceClientV2 = true }), CancellationToken.None);
+            Options.Create(new FinanceOptions { RequireInvoiceClientV2 = true }), new TestTenantContext("tenant-a"), CancellationToken.None);
         Assert.IsType<BadRequestObjectResult>(result);
     }
 
@@ -39,10 +40,36 @@ public sealed class InvoiceClientGateTests
     public async Task CompatibleOrDisabledGateStillValidatesInvalidIdempotencyKeys(bool enabled)
     {
         var result = await new FinanceController().CreateInvoice(null!, null!, null!, "invalid", "2",
-            Options.Create(new FinanceOptions { RequireInvoiceClientV2 = enabled }), CancellationToken.None);
+            Options.Create(new FinanceOptions { RequireInvoiceClientV2 = enabled }), new TestTenantContext("tenant-a"), CancellationToken.None);
         Assert.IsType<BadRequestObjectResult>(result);
     }
 
+    [Theory]
+    [InlineData("tenant-pilot", true)]
+    [InlineData("tenant-other", false)]
+    [InlineData("TENANT-PILOT", false)]
+    public async Task TenantPilotUsesTheSamePolicyForDiscoveryAndCreation(string tenantId, bool requiresV2)
+    {
+        var controller = new FinanceController();
+        var tenant = new TestTenantContext(tenantId);
+        var options = Options.Create(new FinanceOptions { RequireInvoiceClientV2ForTenants = ["tenant-pilot"] });
+
+        Assert.Equal(requiresV2, controller.GetInvoiceCreationPolicy(tenant, options).RequiresClientV2);
+
+        var result = await controller.CreateInvoice(null!, null!, null!, "invalid", "1",
+            options, tenant, CancellationToken.None);
+        if (requiresV2)
+            Assert.Equal(426, Assert.IsType<ObjectResult>(result).StatusCode);
+        else
+            Assert.IsType<BadRequestObjectResult>(result);
+    }
+
     [Fact]
-    public void GateIsDisabledByDefault() => Assert.False(new FinanceOptions().RequireInvoiceClientV2);
+    public void GateIsDisabledByDefault() => Assert.False(new FinanceOptions().RequiresInvoiceClientV2("tenant-a"));
+
+    private sealed record TestTenantContext(string TenantId) : ITenantContext
+    {
+        public string MembershipId => "test-membership";
+        public string Role => "Owner";
+    }
 }
