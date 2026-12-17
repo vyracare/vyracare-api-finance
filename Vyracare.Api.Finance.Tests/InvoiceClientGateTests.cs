@@ -64,6 +64,35 @@ public sealed class InvoiceClientGateTests
             Assert.IsType<BadRequestObjectResult>(result);
     }
 
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("1", null)]
+    [InlineData("2", "ddd139f3-5b78-4ee5-b1f0-506288c7ed7b")]
+    public async Task ACreationPauseRejectsEveryWriterBeforeTouchingTheRepository(string? version, string? key)
+    {
+        var controller = new FinanceController();
+        var tenant = new TestTenantContext("tenant-paused");
+        var options = Options.Create(new FinanceOptions { PauseInvoiceCreationForTenants = ["tenant-paused"] });
+
+        Assert.True(controller.GetInvoiceCreationPolicy(tenant, options).CreationPaused);
+        var result = await controller.CreateInvoice(null!, null!, null!, key, version, options, tenant, CancellationToken.None);
+
+        Assert.Equal(503, Assert.IsType<ObjectResult>(result).StatusCode);
+    }
+
+    [Fact]
+    public async Task ACreationPauseDoesNotAffectAnotherTenant()
+    {
+        var controller = new FinanceController();
+        var tenant = new TestTenantContext("tenant-other");
+        var options = Options.Create(new FinanceOptions { PauseInvoiceCreationForTenants = ["tenant-paused"] });
+
+        Assert.False(controller.GetInvoiceCreationPolicy(tenant, options).CreationPaused);
+        var result = await controller.CreateInvoice(null!, null!, null!, "invalid", "2", options, tenant, CancellationToken.None);
+
+        Assert.IsType<BadRequestObjectResult>(result);
+    }
+
     [Fact]
     public void GateIsDisabledByDefault() => Assert.False(new FinanceOptions().RequiresInvoiceClientV2("tenant-a"));
 

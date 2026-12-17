@@ -28,6 +28,10 @@ public sealed class FinanceOptions
     // Disabled until compatible clients, CORS and rollout are verified.
     public bool RequireInvoiceClientV2 { get; set; }
     public string[] RequireInvoiceClientV2ForTenants { get; set; } = [];
+    public string[] PauseInvoiceCreationForTenants { get; set; } = [];
+
+    public bool IsInvoiceCreationPaused(string tenantId) =>
+        PauseInvoiceCreationForTenants.Contains(tenantId, StringComparer.Ordinal);
 
     public bool RequiresInvoiceClientV2(string tenantId) =>
         RequireInvoiceClientV2 || RequireInvoiceClientV2ForTenants.Contains(tenantId, StringComparer.Ordinal);

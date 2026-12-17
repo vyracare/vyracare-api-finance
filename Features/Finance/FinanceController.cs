@@ -74,7 +74,9 @@ public sealed class FinanceController : ControllerBase
     public InvoiceCreationPolicyResponse GetInvoiceCreationPolicy(
         [FromServices] ITenantContext tenantContext,
         [FromServices] IOptions<FinanceOptions> financeOptions) =>
-        new(financeOptions.Value.RequiresInvoiceClientV2(tenantContext.TenantId));
+        new(
+            financeOptions.Value.RequiresInvoiceClientV2(tenantContext.TenantId),
+            financeOptions.Value.IsInvoiceCreationPaused(tenantContext.TenantId));
 
     [HttpPost("invoices")]
     [Authorize(Policy = FinanceAccess.ManagePolicy)]
@@ -88,7 +90,11 @@ public sealed class FinanceController : ControllerBase
         [FromServices] ITenantContext tenantContext,
         CancellationToken cancellationToken)
     {
-        var requiresClientV2 = financeOptions.Value.RequiresInvoiceClientV2(tenantContext.TenantId);
+        var options = financeOptions.Value;
+        if (options.IsInvoiceCreationPaused(tenantContext.TenantId))
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "Cadastro de recebimentos pausado temporariamente." });
+
+        var requiresClientV2 = options.RequiresInvoiceClientV2(tenantContext.TenantId);
         if (requiresClientV2 && clientVersion != "2")
             return StatusCode(StatusCodes.Status426UpgradeRequired, new { message = "Atualize o aplicativo para criar recebimentos." });
         if (requiresClientV2 && string.IsNullOrWhiteSpace(idempotencyKey))
