@@ -1,8 +1,11 @@
 using System.Globalization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
+using Vyracare.Api.Finance.Common.Configuration;
 using Vyracare.Api.Finance.Features.Finance.Shared.Domain;
 using Vyracare.Api.Finance.Common.Security;
+using Vyracare.Api.Finance.Common.Tenancy;
 using Vyracare.Api.Finance.Features.Finance.Shared.Ports;
 
 namespace Vyracare.Api.Finance.Features.Finance;
@@ -65,6 +68,16 @@ public sealed class FinanceController : ControllerBase
         CancellationToken cancellationToken) =>
         Ok(await service.ListInvoicesAsync(status, search, cancellationToken));
 
+    [HttpGet("invoices/creation-policy")]
+    [Authorize(Policy = FinanceAccess.ManagePolicy)]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public InvoiceCreationPolicyResponse GetInvoiceCreationPolicy(
+        [FromServices] ITenantContext tenantContext,
+        [FromServices] IOptions<FinanceOptions> financeOptions) =>
+        new(
+            financeOptions.Value.RequiresInvoiceClientV2(tenantContext.TenantId),
+            financeOptions.Value.IsInvoiceCreationPaused(tenantContext.TenantId));
+
     [HttpPost("invoices")]
     [Authorize(Policy = FinanceAccess.ManagePolicy)]
     public async Task<IActionResult> CreateInvoice(
@@ -72,8 +85,20 @@ public sealed class FinanceController : ControllerBase
         [FromServices] FinanceService service,
         [FromServices] IAtomicInvoiceRepository atomicRepository,
         [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey,
+        [FromHeader(Name = "X-Invoice-Client-Version")] string? clientVersion,
+        [FromServices] IOptions<FinanceOptions> financeOptions,
+        [FromServices] ITenantContext tenantContext,
         CancellationToken cancellationToken)
     {
+        var options = financeOptions.Value;
+        if (options.IsInvoiceCreationPaused(tenantContext.TenantId))
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "Cadastro de recebimentos pausado temporariamente." });
+
+        var requiresClientV2 = options.RequiresInvoiceClientV2(tenantContext.TenantId);
+        if (requiresClientV2 && clientVersion != "2")
+            return StatusCode(StatusCodes.Status426UpgradeRequired, new { message = "Atualize o aplicativo para criar recebimentos." });
+        if (requiresClientV2 && string.IsNullOrWhiteSpace(idempotencyKey))
+            return BadRequest(new { message = "Chave de idempotencia obrigatoria." });
         try
         {
             IReadOnlyCollection<InvoiceResponse> invoices;
