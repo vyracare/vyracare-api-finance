@@ -2,6 +2,8 @@ name: .NET 11 finance pilot (no deployment)
 on:
   push:
     branches: [experiment/dotnet11-finance, experiment/finance-dotnet11-security]
+  pull_request:
+    branches: [develop]
   workflow_dispatch:
 permissions:
   contents: read
