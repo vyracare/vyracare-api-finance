@@ -58,6 +58,30 @@ jobs:
           app_pid=$!
           trap 'kill "$app_pid" 2>/dev/null || true' EXIT
           node experiments/dotnet11-finance/tenant-smoke.cjs
+      - name: Test invoice clients fail closed with standalone MongoDB
+        env:
+          ASPNETCORE_URLS: http://127.0.0.1:51904
+          Mongo__ConnectionString: mongodb://127.0.0.1:27018/?directConnection=true
+          Mongo__Database: synthetic_finance_standalone
+          Jwt__Key: synthetic-finance-pilot-key-never-use-for-real
+          Jwt__Issuer: synthetic
+          Jwt__Audience: synthetic
+          ATOMIC_EXPECT_UNAVAILABLE: '1'
+        run: |
+          set -euo pipefail
+          name=synthetic-finance-dotnet11-standalone
+          docker run -d --name "$name" -p 127.0.0.1:27018:27017 mongo@sha256:41e8195b2791692695e1dc9bd21cd51d0a3af05fff8ace9304a5c1acf94f1ae1 >/dev/null
+          app_pid=''
+          trap 'if [ -n "$app_pid" ]; then kill "$app_pid" 2>/dev/null || true; fi; docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+          ready=false
+          for attempt in $(seq 1 30); do
+            if docker exec "$name" mongosh --quiet --eval 'db.adminCommand({ping:1}).ok' | grep -q 1; then ready=true; break; fi
+            sleep 2
+          done
+          if [ "$ready" != true ]; then echo 'Standalone MongoDB did not start' >&2; exit 1; fi
+          dotnet run --no-build -c Release --project Vyracare.Api.Finance.csproj > /tmp/finance-standalone-pilot.log 2>&1 &
+          app_pid=$!
+          node experiments/atomic-invoice/http-smoke.cjs
       - name: Remove disposable MongoDB
         if: always()
         run: docker rm -f synthetic-finance-dotnet11 >/dev/null 2>&1 || true
