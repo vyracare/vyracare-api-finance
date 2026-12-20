@@ -11,15 +11,6 @@ jobs:
   tests:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    services:
-      mongo:
-        image: mongo@sha256:41e8195b2791692695e1dc9bd21cd51d0a3af05fff8ace9304a5c1acf94f1ae1
-        ports: ['27017:27017']
-        options: >-
-          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ping:1})'"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,12 +24,32 @@ jobs:
           for project in Vyracare.Api.Finance.csproj Vyracare.Api.Finance.Tests/Vyracare.Api.Finance.Tests.csproj; do
             dotnet restore "$project" --force -p:NuGetAudit=true -p:NuGetAuditMode=all -p:NuGetAuditLevel=low -warnaserror:NU1900,NU1901,NU1902,NU1903,NU1904,NU1905
           done
+      - name: Start disposable MongoDB replica set
+        run: |
+          set -euo pipefail
+          name=synthetic-finance-dotnet11
+          docker run -d --name "$name" -p 127.0.0.1:27017:27017 mongo@sha256:41e8195b2791692695e1dc9bd21cd51d0a3af05fff8ace9304a5c1acf94f1ae1 --replSet rs0 --bind_ip_all >/dev/null
+          ready=false
+          for attempt in $(seq 1 30); do
+            if docker exec "$name" mongosh --quiet --eval 'db.adminCommand({ping:1}).ok' | grep -q 1; then ready=true; break; fi
+            sleep 2
+          done
+          if [ "$ready" != true ]; then echo 'MongoDB did not start' >&2; exit 1; fi
+          docker exec "$name" mongosh --quiet --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"localhost:27017"}]})' >/dev/null
+          primary=false
+          for attempt in $(seq 1 30); do
+            if docker exec "$name" mongosh --quiet --eval 'db.hello().isWritablePrimary' | grep -q true; then primary=true; break; fi
+            sleep 2
+          done
+          if [ "$primary" != true ]; then echo 'Replica set did not elect a primary' >&2; exit 1; fi
       - name: Run tests
+        env:
+          SYNTHETIC_MONGO_URI: mongodb://127.0.0.1:27017/?directConnection=true
         run: dotnet test Vyracare.Api.Finance.Tests/Vyracare.Api.Finance.Tests.csproj -c Release
       - name: Test finance permissions, amounts and tenant isolation with synthetic MongoDB
         env:
           ASPNETCORE_URLS: http://127.0.0.1:51903
-          Mongo__ConnectionString: mongodb://127.0.0.1:27017
+          Mongo__ConnectionString: mongodb://127.0.0.1:27017/?directConnection=true
           Mongo__Database: synthetic_finance_pilot
           Jwt__Key: synthetic-finance-pilot-key-never-use-for-real
           Jwt__Issuer: synthetic
@@ -49,6 +60,9 @@ jobs:
           app_pid=$!
           trap 'kill "$app_pid" 2>/dev/null || true' EXIT
           node experiments/dotnet11-finance/tenant-smoke.cjs
+      - name: Remove disposable MongoDB
+        if: always()
+        run: docker rm -f synthetic-finance-dotnet11 >/dev/null 2>&1 || true
   synthetic-package:
     uses: vyracare/vyracare-infra-pipes-dot-net/.github/workflows/ci-dotnet11-synthetic.yml@e0075f21cd67cb7ccc7da5d4ca9800c705375404
     with:

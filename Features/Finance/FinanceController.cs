@@ -97,21 +97,24 @@ public sealed class FinanceController : ControllerBase
         var requiresClientV2 = options.RequiresInvoiceClientV2(tenantContext.TenantId);
         if (requiresClientV2 && clientVersion != "2")
             return StatusCode(StatusCodes.Status426UpgradeRequired, new { message = "Atualize o aplicativo para criar recebimentos." });
-        if (requiresClientV2 && string.IsNullOrWhiteSpace(idempotencyKey))
+        if (clientVersion == "2" && string.IsNullOrWhiteSpace(idempotencyKey))
             return BadRequest(new { message = "Chave de idempotencia obrigatoria." });
         try
         {
-            IReadOnlyCollection<InvoiceResponse> invoices;
+            Guid operationId;
             if (idempotencyKey is null)
             {
-                invoices = await service.CreateInvoiceAsync(request, cancellationToken);
+                // V1 has no stable retry key. Give this request a one-off ID so its
+                // installment batch is still atomic; a retry after a lost response
+                // can create a separate batch. V2 callers retain replay-safe IDs.
+                operationId = Guid.NewGuid();
             }
-            else
+            else if (!Guid.TryParseExact(idempotencyKey, "D", out operationId) || operationId == Guid.Empty)
             {
-                if (!Guid.TryParseExact(idempotencyKey, "D", out var operationId) || operationId == Guid.Empty)
-                    return BadRequest(new { message = "Chave de idempotencia invalida." });
-                invoices = await service.CreateInvoiceAtomicAsync(request, operationId, atomicRepository, cancellationToken);
+                return BadRequest(new { message = "Chave de idempotencia invalida." });
             }
+
+            var invoices = await service.CreateInvoiceAsync(request, operationId, atomicRepository, cancellationToken);
             return Created("/api/finance/invoices", invoices);
         }
         catch (InvoiceOperationConflictException) { return Conflict(new { message = "Chave de idempotencia ja utilizada para outro pedido." }); }
