@@ -50,10 +50,13 @@ public sealed class FinanceServiceTests
     public async Task CreateInvoiceSplitsTotalIntoMonthlyInstallmentsWithoutLosingCents()
     {
         var repository = new FakeFinanceRepository();
+        var atomicRepository = new FakeAtomicInvoiceRepository();
         var service = new FinanceService(repository, Options.Create(new FinanceOptions()));
         var dueAt = new DateTime(2026, 11, 15, 12, 0, 0, DateTimeKind.Utc);
 
-        var result = await service.CreateInvoiceAsync(new CreateInvoiceRequest("Tratamento", 100, dueAt, "Ana", PaymentMethod.Pix, 3), CancellationToken.None);
+        var result = await service.CreateInvoiceAsync(
+            new CreateInvoiceRequest("Tratamento", 100, dueAt, "Ana", PaymentMethod.Pix, 3),
+            Guid.NewGuid(), atomicRepository, CancellationToken.None);
 
         Assert.Equal(3, result.Count);
         Assert.Equal(100, result.Sum(item => item.Amount));
@@ -62,18 +65,19 @@ public sealed class FinanceServiceTests
         Assert.Single(result.Select(item => item.InstallmentGroupId).Distinct());
     }
 
-    // Temporary characterization of the existing risk; replace with atomicity
-    // and retry-safety assertions when the persistence contract is corrected.
     [Fact]
-    public async Task InvoiceFailureCanLeaveAnEarlierInstallmentPersisted()
+    public async Task InvoiceTransactionFailureLeavesNoPersistedInstallments()
     {
-        var repository = new FakeFinanceRepository { FailInvoiceAfter = 1 };
+        var repository = new FakeFinanceRepository();
+        var atomicRepository = new FakeAtomicInvoiceRepository { FailBeforeCommit = true };
         var service = new FinanceService(repository, Options.Create(new FinanceOptions()));
         var request = new CreateInvoiceRequest("Synthetic", 100m, DateTime.UtcNow, "Synthetic", PaymentMethod.Pix, 3);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => service.CreateInvoiceAsync(request, CancellationToken.None));
+        await Assert.ThrowsAsync<InvoiceTransactionUnavailableException>(() =>
+            service.CreateInvoiceAsync(request, Guid.NewGuid(), atomicRepository, CancellationToken.None));
 
-        Assert.Single(repository.SavedInvoices);
+        Assert.Empty(atomicRepository.SavedInvoices);
+        Assert.Equal(0, atomicRepository.ReceiptCount);
     }
 
     private sealed class FakeFinanceRepository : IFinanceRepository
@@ -85,20 +89,10 @@ public sealed class FinanceServiceTests
         public decimal Expenses { get; init; }
         public decimal PreviousExpenses { get; init; }
         public (long Count, decimal Amount) PendingInvoices { get; init; }
-        public int? FailInvoiceAfter { get; init; }
-        public List<Invoice> SavedInvoices { get; } = [];
         public Task<FinancialEntry> AddEntryAsync(FinancialEntry entry, CancellationToken cancellationToken) => Task.FromResult(entry);
         public Task<IReadOnlyCollection<FinancialEntry>> ListEntriesAsync(DateTime fromUtc, DateTime toUtc, FinancialEntryType? type, FinancialEntryStatus? status, FinancialEntryKind? kind, string? search, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyCollection<FinancialEntry>>([]);
         public Task<FinancialEntry?> GetEntryAsync(string id, CancellationToken cancellationToken) => Task.FromResult<FinancialEntry?>(null);
         public Task ReplaceEntryAsync(FinancialEntry entry, CancellationToken cancellationToken) => Task.CompletedTask;
-        public Task<Invoice> AddInvoiceAsync(Invoice invoice, CancellationToken cancellationToken)
-        {
-            if (FailInvoiceAfter.HasValue && SavedInvoices.Count >= FailInvoiceAfter.Value)
-                throw new InvalidOperationException("Synthetic persistence failure");
-            invoice.Id = Guid.NewGuid().ToString("N");
-            SavedInvoices.Add(invoice);
-            return Task.FromResult(invoice);
-        }
         public Task<IReadOnlyCollection<Invoice>> ListInvoicesAsync(InvoiceStatus? status, string? search, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyCollection<Invoice>>([]);
         public Task<Invoice?> GetInvoiceAsync(string id, CancellationToken cancellationToken) => Task.FromResult<Invoice?>(null);
         public Task ReplaceInvoiceAsync(Invoice invoice, CancellationToken cancellationToken) => Task.CompletedTask;
@@ -109,5 +103,31 @@ public sealed class FinanceServiceTests
             return Task.FromResult(_expenseCalls++ == 0 ? Expenses : PreviousExpenses);
         }
         public Task<(long Count, decimal Amount)> GetPendingInvoicesAsync(CancellationToken cancellationToken) => Task.FromResult(PendingInvoices);
+    }
+
+    private sealed class FakeAtomicInvoiceRepository : IAtomicInvoiceRepository
+    {
+        public bool FailBeforeCommit { get; init; }
+        public int ReceiptCount { get; private set; }
+        public List<Invoice> SavedInvoices { get; } = [];
+
+        public Task<IReadOnlyList<Invoice>?> FindAsync(Guid operationId, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<Invoice>?>(null);
+
+        public Task<IReadOnlyList<Invoice>> CreateAsync(Guid operationId, string payloadHash,
+            IReadOnlyList<Invoice> invoices, CancellationToken cancellationToken)
+        {
+            if (FailBeforeCommit)
+                throw new InvoiceTransactionUnavailableException(new InvalidOperationException("Synthetic transaction failure"));
+
+            var created = invoices.Select(invoice =>
+            {
+                invoice.Id = Guid.NewGuid().ToString("N");
+                return invoice;
+            }).ToArray();
+            SavedInvoices.AddRange(created);
+            ReceiptCount++;
+            return Task.FromResult<IReadOnlyList<Invoice>>(created);
+        }
     }
 }

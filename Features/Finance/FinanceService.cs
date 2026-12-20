@@ -72,17 +72,6 @@ public sealed class FinanceService
     }
 
     public async Task<IReadOnlyCollection<InvoiceResponse>> CreateInvoiceAsync(
-        CreateInvoiceRequest request,
-        CancellationToken cancellationToken)
-    {
-        var batch = BuildInvoiceBatch(request);
-        var created = new List<InvoiceResponse>(batch.Count);
-        foreach (var invoice in batch)
-            created.Add(ToResponse(await _repository.AddInvoiceAsync(invoice, cancellationToken)));
-        return created;
-    }
-
-    public async Task<IReadOnlyCollection<InvoiceResponse>> CreateInvoiceAtomicAsync(
         CreateInvoiceRequest request, Guid operationId, IAtomicInvoiceRepository repository,
         CancellationToken cancellationToken)
     {

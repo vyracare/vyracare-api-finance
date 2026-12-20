@@ -2,8 +2,10 @@ using Vyracare.Api.Finance.Features.Finance.Shared.Domain;
 
 namespace Vyracare.Api.Finance.Features.Finance.Shared.Ports;
 
-// Experimental contract: callers must supply a canonical payload hash and a
-// stable operation ID. The endpoint remains experimental and is not deployed.
+// Callers must supply a canonical payload hash and an operation ID. Retries can
+// only be deduplicated when the client retains and reuses that ID (the V2 flow).
+// Legacy V1 requests receive a request-scoped ID, so their batches are atomic but
+// a retry after a lost response can create a second batch.
 public interface IAtomicInvoiceRepository
 {
     Task<IReadOnlyList<Invoice>?> FindAsync(Guid operationId, CancellationToken cancellationToken);

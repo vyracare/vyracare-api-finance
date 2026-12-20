@@ -34,6 +34,15 @@ public sealed class InvoiceClientGateTests
         Assert.IsType<BadRequestObjectResult>(result);
     }
 
+    [Fact]
+    public async Task V2ContractRejectsMissingKeyEvenBeforeTenantGateIsEnabled()
+    {
+        var result = await new FinanceController().CreateInvoice(null!, null!, null!, null, "2",
+            Options.Create(new FinanceOptions()), new TestTenantContext("tenant-a"), CancellationToken.None);
+
+        Assert.IsType<BadRequestObjectResult>(result);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

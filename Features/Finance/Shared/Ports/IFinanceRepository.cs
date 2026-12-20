@@ -15,7 +15,6 @@ public interface IFinanceRepository
         CancellationToken cancellationToken);
     Task<FinancialEntry?> GetEntryAsync(string id, CancellationToken cancellationToken);
     Task ReplaceEntryAsync(FinancialEntry entry, CancellationToken cancellationToken);
-    Task<Invoice> AddInvoiceAsync(Invoice invoice, CancellationToken cancellationToken);
     Task<IReadOnlyCollection<Invoice>> ListInvoicesAsync(InvoiceStatus? status, string? search, CancellationToken cancellationToken);
     Task<Invoice?> GetInvoiceAsync(string id, CancellationToken cancellationToken);
     Task ReplaceInvoiceAsync(Invoice invoice, CancellationToken cancellationToken);
