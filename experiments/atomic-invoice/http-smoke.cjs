@@ -49,10 +49,15 @@ function legacyMongoCounts(tenant) {
   if (process.env.ATOMIC_EXPECT_UNAVAILABLE === '1') {
     const failed = await request('synthetic-a',operationId,body);
     assert(failed.status===503, `unsupported transactions: ${failed.status}`);
-    const response = await fetch('http://127.0.0.1:51904/api/finance/invoices', {headers:{authorization:`Bearer ${token('synthetic-a')}`}});
-    const existing = await response.json();
-    assert(response.status===200 && Array.isArray(existing) && existing.length===0, 'unsupported transaction persisted invoices');
-    console.log('Unsupported transaction failed closed without invoices');
+    const legacyFailed = await request('synthetic-v1',null,body);
+    assert(legacyFailed.status===503, `legacy request without transactions: ${legacyFailed.status}`);
+    for (const tenant of ['synthetic-a','synthetic-v1']) {
+      const response = await fetch('http://127.0.0.1:51904/api/finance/invoices', {headers:{authorization:`Bearer ${token(tenant)}`}});
+      const existing = await response.json();
+      assert(response.status===200 && Array.isArray(existing) && existing.length===0,
+        `unsupported transaction persisted invoices for ${tenant}`);
+    }
+    console.log('V1 and V2 requests fail closed without transactions and leave no invoices');
     return;
   }
   assert((await lookup('synthetic-a',operationId)).status===404, 'unknown operation');
