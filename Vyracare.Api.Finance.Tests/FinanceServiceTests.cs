@@ -2,7 +2,6 @@ using Microsoft.Extensions.Options;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Vyracare.Api.Finance.Common.Configuration;
-using Vyracare.Api.Finance.Common.Tenancy;
 using Vyracare.Api.Finance.Features.Finance;
 using Vyracare.Api.Finance.Features.Finance.Shared.Domain;
 using Vyracare.Api.Finance.Features.Finance.Shared.Ports;
@@ -86,9 +85,11 @@ public sealed class FinanceServiceTests
             18m, "Compra Pix", DateTime.UtcNow, FinancialEntryKind.ProductPurchase, PaymentMethod.Pix);
 
         // The first response is deliberately discarded to model a client-side connection loss.
-        await controller.CreateEntry(request, service, atomicRepository, operationId.ToString("D"), CancellationToken.None);
+        await controller.CreateEntry(request, service, atomicRepository, operationId.ToString("D"), "2",
+            Options.Create(new FinanceOptions()), new TestTenantContext("tenant-a"), CancellationToken.None);
         var lookup = await controller.FindEntryOperation(operationId.ToString("D"), service, atomicRepository, CancellationToken.None);
-        var retry = await controller.CreateEntry(request, service, atomicRepository, operationId.ToString("D"), CancellationToken.None);
+        var retry = await controller.CreateEntry(request, service, atomicRepository, operationId.ToString("D"), "2",
+            Options.Create(new FinanceOptions()), new TestTenantContext("tenant-a"), CancellationToken.None);
 
         var reconciled = Assert.IsType<FinancialEntryResponse>(Assert.IsType<OkObjectResult>(lookup).Value);
         var replayed = Assert.IsType<FinancialEntryResponse>(Assert.IsType<CreatedResult>(retry).Value);
