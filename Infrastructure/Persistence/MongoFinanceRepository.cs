@@ -434,6 +434,6 @@ public sealed class MongoFinanceRepository : IFinanceRepository, IAtomicInvoiceR
         [BsonId] public string Id { get; set; } = string.Empty;
         [BsonElement("tenantId")] public string TenantId { get; set; } = string.Empty;
         public string PayloadHash { get; set; } = string.Empty;
-        public string EntryId { get; set; } = string.Empty;
+        [BsonElement("entryId")] public string EntryId { get; set; } = string.Empty;
     }
 }
