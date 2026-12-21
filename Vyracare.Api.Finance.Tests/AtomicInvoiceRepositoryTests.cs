@@ -54,6 +54,99 @@ public sealed class AtomicInvoiceRepositoryTests
         new() { Description = "synthetic 2", Amount = 33.33m },
         new() { Description = "synthetic 3", Amount = 33.35m }];
 
+    private static FinancialEntry Entry(string description = "synthetic entry") => new()
+    {
+        Type = FinancialEntryType.Expense,
+        Status = FinancialEntryStatus.Confirmed,
+        Kind = FinancialEntryKind.ProductPurchase,
+        PaymentMethod = PaymentMethod.Pix,
+        Amount = 42.50m,
+        Description = description,
+        OccurredAt = DateTime.UtcNow,
+        CreatedAt = DateTime.UtcNow,
+        UpdatedAt = DateTime.UtcNow
+    };
+
+    [ReplicaSetFact]
+    public async Task EntryReplayConflictAndLookupAreAtomicAndTenantScoped()
+    {
+        var client = new MongoClient(Environment.GetEnvironmentVariable("SYNTHETIC_MONGO_URI"));
+        var name = "atomic_entry_" + Guid.NewGuid().ToString("N");
+        var database = client.GetDatabase(name);
+        try
+        {
+            await database.CreateCollectionAsync("financial_entries");
+            await database.CreateCollectionAsync("financial_entry_operation_receipts");
+            var first = new MongoFinanceRepository(database, new Tenant("a"));
+            var second = new MongoFinanceRepository(database, new Tenant("b"));
+            var key = Guid.NewGuid();
+            var created = await first.CreateAsync(key, new string('a', 64), Entry(), CancellationToken.None);
+            var replay = await first.CreateAsync(key, new string('a', 64), Entry(), CancellationToken.None);
+
+            Assert.Equal(created.Id, replay.Id);
+            Assert.Equal(created.Id, (await first.FindEntryOperationAsync(key, CancellationToken.None))?.Id);
+            Assert.Null(await second.FindEntryOperationAsync(key, CancellationToken.None));
+            await Assert.ThrowsAsync<FinancialEntryOperationConflictException>(() =>
+                first.CreateAsync(key, new string('b', 64), Entry(), CancellationToken.None));
+            var tenantBEntry = await second.CreateAsync(key, new string('b', 64), Entry("tenant b"), CancellationToken.None);
+            Assert.NotEqual(created.Id, tenantBEntry.Id);
+            Assert.Equal(2, await database.GetCollection<BsonDocument>("financial_entries")
+                .CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty));
+            Assert.Equal(2, await database.GetCollection<BsonDocument>("financial_entry_operation_receipts")
+                .CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty));
+            var receipt = await database.GetCollection<BsonDocument>("financial_entry_operation_receipts")
+                .Find(FilterDefinition<BsonDocument>.Empty).FirstAsync();
+            Assert.True(receipt.Contains("entryId"));
+            Assert.False(receipt.Contains("entry"));
+            Assert.False(receipt.Contains("description"));
+        }
+        finally { await client.DropDatabaseAsync(name); }
+    }
+
+    [ReplicaSetFact]
+    public async Task FailedEntryTransactionRollsBackReceiptAndCanBeRetried()
+    {
+        var client = new MongoClient(Environment.GetEnvironmentVariable("SYNTHETIC_MONGO_URI"));
+        var name = "atomic_entry_" + Guid.NewGuid().ToString("N");
+        var database = client.GetDatabase(name);
+        try
+        {
+            await database.CreateCollectionAsync("financial_entries");
+            await database.CreateCollectionAsync("financial_entry_operation_receipts");
+            var repository = new MongoFinanceRepository(database, new Tenant("a"));
+            var existingId = ObjectId.GenerateNewId().ToString();
+            await database.GetCollection<BsonDocument>("financial_entries").InsertOneAsync(new BsonDocument
+            {
+                { "_id", ObjectId.Parse(existingId) },
+                { "tenantId", "a" },
+                { "type", "Expense" },
+                { "status", "Confirmed" },
+                { "amount", new MongoDB.Bson.BsonDecimal128(10m) },
+                { "description", "pre-existing" },
+                { "kind", "ProductPurchase" },
+                { "paymentMethod", "Pix" },
+                { "occurredAt", DateTime.UtcNow },
+                { "createdAt", DateTime.UtcNow },
+                { "updatedAt", DateTime.UtcNow }
+            });
+
+            var key = Guid.NewGuid();
+            var collision = Entry();
+            collision.Id = existingId;
+            await Assert.ThrowsAnyAsync<Exception>(() => repository.CreateAsync(key, new string('a', 64), collision, CancellationToken.None));
+            Assert.Equal(0, await database.GetCollection<BsonDocument>("financial_entry_operation_receipts")
+                .CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty));
+
+            var created = await repository.CreateAsync(key, new string('a', 64), Entry(), CancellationToken.None);
+            Assert.NotNull(created.Id);
+            Assert.Equal(2, await database.GetCollection<BsonDocument>("financial_entries")
+                .CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty));
+            Assert.Equal(1, await database.GetCollection<BsonDocument>("financial_entry_operation_receipts")
+                .CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty));
+        }
+        finally { await client.DropDatabaseAsync(name); }
+    }
+
     [ReplicaSetFact]
     public async Task ReplayAndPayloadConflictAreScopedToTenant()
     {
@@ -193,6 +286,36 @@ public sealed class AtomicInvoiceRepositoryTests
             Assert.Equal(created.Select(invoice => invoice.Id), replay.Select(invoice => invoice.Id));
             Assert.Equal(3, await database.GetCollection<BsonDocument>("invoices").CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty));
             Assert.Equal(1, await database.GetCollection<BsonDocument>("invoice_batch_receipts").CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty));
+        }
+        finally { await client.DropDatabaseAsync(name); }
+    }
+
+    [CommitReplyDropFact]
+    public async Task CommittedEntrySurvivesLostCommitResponseWithoutDuplicates()
+    {
+        var settings = MongoClientSettings.FromConnectionString(Environment.GetEnvironmentVariable("SYNTHETIC_PROXY_URI"));
+        var commitAttempts = 0;
+        settings.ClusterConfigurator = cluster => cluster.Subscribe<CommandStartedEvent>(command =>
+        {
+            if (command.CommandName == "commitTransaction") Interlocked.Increment(ref commitAttempts);
+        });
+        var client = new MongoClient(settings);
+        var name = Environment.GetEnvironmentVariable("SYNTHETIC_PROXY_DB")!;
+        var database = client.GetDatabase(name);
+        try
+        {
+            await database.CreateCollectionAsync("financial_entries");
+            await database.CreateCollectionAsync("financial_entry_operation_receipts");
+            var repository = new MongoFinanceRepository(database, new Tenant("synthetic"));
+            var key = Guid.NewGuid();
+            var created = await repository.CreateAsync(key, new string('a', 64), Entry(), CancellationToken.None);
+            Assert.True(commitAttempts >= 2, "The dropped commit response must cause a retry.");
+            var replay = await repository.CreateAsync(key, new string('a', 64), Entry(), CancellationToken.None);
+            Assert.Equal(created.Id, replay.Id);
+            Assert.Equal(1, await database.GetCollection<BsonDocument>("financial_entries")
+                .CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty));
+            Assert.Equal(1, await database.GetCollection<BsonDocument>("financial_entry_operation_receipts")
+                .CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty));
         }
         finally { await client.DropDatabaseAsync(name); }
     }

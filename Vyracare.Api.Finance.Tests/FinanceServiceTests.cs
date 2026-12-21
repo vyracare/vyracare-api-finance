@@ -1,4 +1,6 @@
 using Microsoft.Extensions.Options;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Vyracare.Api.Finance.Common.Configuration;
 using Vyracare.Api.Finance.Features.Finance;
 using Vyracare.Api.Finance.Features.Finance.Shared.Domain;
@@ -44,6 +46,69 @@ public sealed class FinanceServiceTests
         var service = new FinanceService(new FakeFinanceRepository(), Options.Create(new FinanceOptions()));
         var request = new CreateFinancialEntryRequest(FinancialEntryType.Revenue, FinancialEntryStatus.Confirmed, 10, "Pro-labore", DateTime.UtcNow, FinancialEntryKind.ProLabore);
         await Assert.ThrowsAsync<ArgumentException>(() => service.CreateEntryAsync(request, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task IdempotentEntryReplayReturnsOriginalEntryAndRejectsChangedPayload()
+    {
+        var service = new FinanceService(new FakeFinanceRepository(), Options.Create(new FinanceOptions()));
+        var atomicRepository = new FakeAtomicFinancialEntryRepository();
+        var operationId = Guid.NewGuid();
+        var request = new CreateFinancialEntryRequest(FinancialEntryType.Revenue, FinancialEntryStatus.Confirmed,
+            25m, " Pix recebido ", DateTime.SpecifyKind(new DateTime(2026, 12, 21, 12, 0, 0), DateTimeKind.Utc),
+            FinancialEntryKind.ClientReceipt, PaymentMethod.Pix, " Ana ");
+
+        var created = await service.CreateEntryAsync(request, operationId, atomicRepository, CancellationToken.None);
+        var replay = await service.CreateEntryAsync(request with { Description = "Pix recebido", Counterparty = "Ana" },
+            operationId, atomicRepository, CancellationToken.None);
+        var reconciled = await service.FindEntryOperationAsync(operationId, atomicRepository, CancellationToken.None);
+
+        Assert.Equal(created.Id, replay.Id);
+        Assert.Equal(created.Id, reconciled?.Id);
+        Assert.Single(atomicRepository.SavedEntries);
+        await Assert.ThrowsAsync<FinancialEntryOperationConflictException>(() => service.CreateEntryAsync(
+            request with { Amount = 26m }, operationId, atomicRepository, CancellationToken.None));
+        Assert.Single(atomicRepository.SavedEntries);
+    }
+
+    [Fact]
+    public async Task LostCreateResponseCanBeReconciledAndRetriedWithoutDuplicateEntry()
+    {
+        var service = new FinanceService(new FakeFinanceRepository(), Options.Create(new FinanceOptions()));
+        var atomicRepository = new FakeAtomicFinancialEntryRepository();
+        var controller = new FinanceController
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+        };
+        var operationId = Guid.NewGuid();
+        var request = new CreateFinancialEntryRequest(FinancialEntryType.Expense, FinancialEntryStatus.Confirmed,
+            18m, "Compra Pix", DateTime.UtcNow, FinancialEntryKind.ProductPurchase, PaymentMethod.Pix);
+
+        // The first response is deliberately discarded to model a client-side connection loss.
+        await controller.CreateEntry(request, service, atomicRepository, operationId.ToString("D"), CancellationToken.None);
+        var lookup = await controller.FindEntryOperation(operationId.ToString("D"), service, atomicRepository, CancellationToken.None);
+        var retry = await controller.CreateEntry(request, service, atomicRepository, operationId.ToString("D"), CancellationToken.None);
+
+        var reconciled = Assert.IsType<FinancialEntryResponse>(Assert.IsType<OkObjectResult>(lookup).Value);
+        var replayed = Assert.IsType<FinancialEntryResponse>(Assert.IsType<CreatedResult>(retry).Value);
+        Assert.Equal(reconciled.Id, replayed.Id);
+        Assert.Single(atomicRepository.SavedEntries);
+    }
+
+    [Fact]
+    public void EntryFingerprintNormalizesWhitespaceAndUtcDateTimeKind()
+    {
+        var timestamp = new DateTime(2026, 12, 21, 15, 0, 0, DateTimeKind.Utc);
+        var first = new CreateFinancialEntryRequest(FinancialEntryType.Revenue, FinancialEntryStatus.Confirmed,
+            10m, "Receita", timestamp, FinancialEntryKind.ClientReceipt, PaymentMethod.Pix, "Ana");
+        var second = first with
+        {
+            Description = " Receita ",
+            Counterparty = " Ana ",
+            OccurredAt = DateTime.SpecifyKind(timestamp, DateTimeKind.Unspecified)
+        };
+
+        Assert.Equal(FinancialEntryRequestFingerprint.Calculate(first), FinancialEntryRequestFingerprint.Calculate(second));
     }
 
     [Fact]
@@ -128,6 +193,31 @@ public sealed class FinanceServiceTests
             SavedInvoices.AddRange(created);
             ReceiptCount++;
             return Task.FromResult<IReadOnlyList<Invoice>>(created);
+        }
+    }
+
+    private sealed class FakeAtomicFinancialEntryRepository : IAtomicFinancialEntryRepository
+    {
+        private readonly Dictionary<Guid, (string Hash, FinancialEntry Entry)> _receipts = [];
+        public IReadOnlyCollection<FinancialEntry> SavedEntries => _receipts.Values.Select(value => value.Entry).ToArray();
+
+        public Task<FinancialEntry?> FindEntryOperationAsync(Guid operationId, CancellationToken cancellationToken) =>
+            Task.FromResult(_receipts.TryGetValue(operationId, out var receipt) ? receipt.Entry : null);
+
+        public Task<FinancialEntry> CreateAsync(Guid operationId, string payloadHash,
+            FinancialEntry entry, CancellationToken cancellationToken)
+        {
+            if (_receipts.TryGetValue(operationId, out var previous))
+            {
+                if (!string.Equals(previous.Hash, payloadHash, StringComparison.Ordinal))
+                    throw new FinancialEntryOperationConflictException();
+                return Task.FromResult(previous.Entry);
+            }
+
+            entry.Id = Guid.NewGuid().ToString("N");
+            entry.TenantId = "synthetic-tenant";
+            _receipts.Add(operationId, (payloadHash, entry));
+            return Task.FromResult(entry);
         }
     }
 }

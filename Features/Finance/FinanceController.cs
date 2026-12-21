@@ -34,14 +34,44 @@ public sealed class FinanceController : ControllerBase
     public async Task<IActionResult> CreateEntry(
         [FromBody] CreateFinancialEntryRequest request,
         [FromServices] FinanceService service,
+        [FromServices] IAtomicFinancialEntryRepository atomicRepository,
+        [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey,
         CancellationToken cancellationToken)
     {
         try
         {
-            var entry = await service.CreateEntryAsync(request, cancellationToken);
+            FinancialEntryResponse entry;
+            if (idempotencyKey is null)
+            {
+                entry = await service.CreateEntryAsync(request, cancellationToken);
+            }
+            else
+            {
+                if (!Guid.TryParseExact(idempotencyKey, "D", out var operationId) || operationId == Guid.Empty)
+                    return BadRequest(new { message = "Chave de idempotencia invalida." });
+                entry = await service.CreateEntryAsync(request, operationId, atomicRepository, cancellationToken);
+            }
             return Created($"/api/finance/entries/{entry.Id}", entry);
         }
+        catch (FinancialEntryOperationConflictException) { return Conflict(new { message = "Chave de idempotencia ja utilizada para outro pedido." }); }
+        catch (FinancialEntryTransactionUnavailableException) { return StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "Criacao segura indisponivel. Tente novamente mais tarde." }); }
         catch (ArgumentException exception) { return BadRequest(new { message = exception.Message }); }
+    }
+
+    [HttpGet("entries/operations/{operationId}")]
+    [Authorize(Policy = FinanceAccess.ManagePolicy)]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> FindEntryOperation(
+        string operationId,
+        [FromServices] FinanceService service,
+        [FromServices] IAtomicFinancialEntryRepository atomicRepository,
+        CancellationToken cancellationToken)
+    {
+        Response.Headers.CacheControl = "no-store";
+        if (!Guid.TryParseExact(operationId, "D", out var id) || id == Guid.Empty)
+            return BadRequest(new { message = "Chave de idempotencia invalida." });
+        var entry = await service.FindEntryOperationAsync(id, atomicRepository, cancellationToken);
+        return entry is null ? NotFound() : Ok(entry);
     }
 
     [HttpPatch("entries/{id}/status")]
