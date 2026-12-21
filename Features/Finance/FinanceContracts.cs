@@ -15,6 +15,7 @@ public sealed record CreateFinancialEntryRequest(
     string? Notes = null);
 
 public sealed record InvoiceCreationPolicyResponse(bool RequiresClientV2, bool CreationPaused = false);
+public sealed record EntryCreationPolicyResponse(bool RequiresClientV2, bool CreationPaused = false);
 
 public sealed record CreateInvoiceRequest(
     string Description,

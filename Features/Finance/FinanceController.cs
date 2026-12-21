@@ -36,8 +36,20 @@ public sealed class FinanceController : ControllerBase
         [FromServices] FinanceService service,
         [FromServices] IAtomicFinancialEntryRepository atomicRepository,
         [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey,
+        [FromHeader(Name = "X-Finance-Entry-Client-Version")] string? clientVersion,
+        [FromServices] IOptions<FinanceOptions> financeOptions,
+        [FromServices] ITenantContext tenantContext,
         CancellationToken cancellationToken)
     {
+        var options = financeOptions.Value;
+        if (options.IsEntryCreationPaused(tenantContext.TenantId))
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "Cadastro de lancamentos pausado temporariamente." });
+
+        if (options.RequiresEntryClientV2(tenantContext.TenantId) && clientVersion != "2")
+            return StatusCode(StatusCodes.Status426UpgradeRequired, new { message = "Atualize o aplicativo para criar lancamentos." });
+        if (clientVersion == "2" && string.IsNullOrWhiteSpace(idempotencyKey))
+            return BadRequest(new { message = "Chave de idempotencia obrigatoria." });
+
         try
         {
             FinancialEntryResponse entry;
@@ -56,6 +68,19 @@ public sealed class FinanceController : ControllerBase
         catch (FinancialEntryOperationConflictException) { return Conflict(new { message = "Chave de idempotencia ja utilizada para outro pedido." }); }
         catch (FinancialEntryTransactionUnavailableException) { return StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "Criacao segura indisponivel. Tente novamente mais tarde." }); }
         catch (ArgumentException exception) { return BadRequest(new { message = exception.Message }); }
+    }
+
+    [HttpGet("entries/creation-policy")]
+    [Authorize(Policy = FinanceAccess.ManagePolicy)]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public EntryCreationPolicyResponse GetEntryCreationPolicy(
+        [FromServices] ITenantContext tenantContext,
+        [FromServices] IOptions<FinanceOptions> financeOptions)
+    {
+        Response.Headers.CacheControl = "no-store";
+        return new EntryCreationPolicyResponse(
+            financeOptions.Value.RequiresEntryClientV2(tenantContext.TenantId),
+            financeOptions.Value.IsEntryCreationPaused(tenantContext.TenantId));
     }
 
     [HttpGet("entries/operations/{operationId}")]
