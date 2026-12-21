@@ -2,6 +2,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Vyracare.Api.Finance.Common.Configuration;
+using Vyracare.Api.Finance.Common.Tenancy;
 using Vyracare.Api.Finance.Features.Finance;
 using Vyracare.Api.Finance.Features.Finance.Shared.Domain;
 using Vyracare.Api.Finance.Features.Finance.Shared.Ports;
