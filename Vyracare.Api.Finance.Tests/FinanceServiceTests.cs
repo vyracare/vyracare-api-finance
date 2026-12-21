@@ -1,4 +1,6 @@
 using Microsoft.Extensions.Options;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Vyracare.Api.Finance.Common.Configuration;
 using Vyracare.Api.Finance.Features.Finance;
 using Vyracare.Api.Finance.Features.Finance.Shared.Domain;
@@ -66,6 +68,30 @@ public sealed class FinanceServiceTests
         Assert.Single(atomicRepository.SavedEntries);
         await Assert.ThrowsAsync<FinancialEntryOperationConflictException>(() => service.CreateEntryAsync(
             request with { Amount = 26m }, operationId, atomicRepository, CancellationToken.None));
+        Assert.Single(atomicRepository.SavedEntries);
+    }
+
+    [Fact]
+    public async Task LostCreateResponseCanBeReconciledAndRetriedWithoutDuplicateEntry()
+    {
+        var service = new FinanceService(new FakeFinanceRepository(), Options.Create(new FinanceOptions()));
+        var atomicRepository = new FakeAtomicFinancialEntryRepository();
+        var controller = new FinanceController
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+        };
+        var operationId = Guid.NewGuid();
+        var request = new CreateFinancialEntryRequest(FinancialEntryType.Expense, FinancialEntryStatus.Confirmed,
+            18m, "Compra Pix", DateTime.UtcNow, FinancialEntryKind.ProductPurchase, PaymentMethod.Pix);
+
+        // The first response is deliberately discarded to model a client-side connection loss.
+        await controller.CreateEntry(request, service, atomicRepository, operationId.ToString("D"), CancellationToken.None);
+        var lookup = await controller.FindEntryOperation(operationId.ToString("D"), service, atomicRepository, CancellationToken.None);
+        var retry = await controller.CreateEntry(request, service, atomicRepository, operationId.ToString("D"), CancellationToken.None);
+
+        var reconciled = Assert.IsType<FinancialEntryResponse>(Assert.IsType<OkObjectResult>(lookup).Value);
+        var replayed = Assert.IsType<FinancialEntryResponse>(Assert.IsType<CreatedResult>(retry).Value);
+        Assert.Equal(reconciled.Id, replayed.Id);
         Assert.Single(atomicRepository.SavedEntries);
     }
 
