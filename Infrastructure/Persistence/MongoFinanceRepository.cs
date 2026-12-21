@@ -51,7 +51,10 @@ public sealed class MongoFinanceRepository : IFinanceRepository, IAtomicInvoiceR
         var receiptId = EntryReceiptId(operationId);
         var receipt = await _entryOperations.Find(item => item.Id == receiptId && item.TenantId == _tenantId)
             .FirstOrDefaultAsync(cancellationToken);
-        return receipt?.Entry is null ? null : ToDomain(receipt.Entry);
+        if (receipt is null) return null;
+        var entry = await _entries.Find(item => item.Id == receipt.EntryId && item.TenantId == _tenantId)
+            .FirstOrDefaultAsync(cancellationToken);
+        return entry is null ? null : ToDomain(entry);
     }
 
     public async Task<FinancialEntry> CreateAsync(Guid operationId, string payloadHash,
@@ -78,7 +81,10 @@ public sealed class MongoFinanceRepository : IFinanceRepository, IAtomicInvoiceR
                 {
                     if (!string.Equals(previous.PayloadHash, payloadHash, StringComparison.Ordinal))
                         throw new FinancialEntryOperationConflictException();
-                    return ToDomain(previous.Entry);
+                    var previousEntry = await _entries.Find(transaction,
+                            item => item.Id == previous.EntryId && item.TenantId == _tenantId)
+                        .FirstOrDefaultAsync(token);
+                    return previousEntry is null ? throw new InvalidOperationException("Operation receipt references a missing entry.") : ToDomain(previousEntry);
                 }
 
                 await _entryOperations.InsertOneAsync(transaction, new FinancialEntryOperationReceipt
@@ -86,7 +92,7 @@ public sealed class MongoFinanceRepository : IFinanceRepository, IAtomicInvoiceR
                     Id = receiptId,
                     TenantId = _tenantId,
                     PayloadHash = payloadHash,
-                    Entry = document
+                    EntryId = document.Id!
                 }, cancellationToken: token);
                 await _entries.InsertOneAsync(transaction, document, cancellationToken: token);
                 return ToDomain(document);
@@ -108,7 +114,9 @@ public sealed class MongoFinanceRepository : IFinanceRepository, IAtomicInvoiceR
             if (previous is null) throw;
             if (!string.Equals(previous.PayloadHash, payloadHash, StringComparison.Ordinal))
                 throw new FinancialEntryOperationConflictException();
-            return ToDomain(previous.Entry);
+            var previousEntry = await _entries.Find(item => item.Id == previous.EntryId && item.TenantId == _tenantId)
+                .FirstOrDefaultAsync(cancellationToken);
+            return previousEntry is null ? throw new InvalidOperationException("Operation receipt references a missing entry.") : ToDomain(previousEntry);
         }
     }
 
@@ -426,6 +434,6 @@ public sealed class MongoFinanceRepository : IFinanceRepository, IAtomicInvoiceR
         [BsonId] public string Id { get; set; } = string.Empty;
         [BsonElement("tenantId")] public string TenantId { get; set; } = string.Empty;
         public string PayloadHash { get; set; } = string.Empty;
-        public FinancialEntryDocument Entry { get; set; } = new();
+        public string EntryId { get; set; } = string.Empty;
     }
 }

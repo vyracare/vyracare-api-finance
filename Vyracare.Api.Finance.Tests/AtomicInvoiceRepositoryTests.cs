@@ -94,6 +94,11 @@ public sealed class AtomicInvoiceRepositoryTests
                 .CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty));
             Assert.Equal(2, await database.GetCollection<BsonDocument>("financial_entry_operation_receipts")
                 .CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty));
+            var receipt = await database.GetCollection<BsonDocument>("financial_entry_operation_receipts")
+                .Find(FilterDefinition<BsonDocument>.Empty).FirstAsync();
+            Assert.True(receipt.Contains("entryId"));
+            Assert.False(receipt.Contains("entry"));
+            Assert.False(receipt.Contains("description"));
         }
         finally { await client.DropDatabaseAsync(name); }
     }
