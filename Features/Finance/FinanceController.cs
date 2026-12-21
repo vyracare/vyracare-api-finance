@@ -58,6 +58,19 @@ public sealed class FinanceController : ControllerBase
         catch (ArgumentException exception) { return BadRequest(new { message = exception.Message }); }
     }
 
+    [HttpGet("entries/creation-policy")]
+    [Authorize(Policy = FinanceAccess.ManagePolicy)]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public EntryCreationPolicyResponse GetEntryCreationPolicy(
+        [FromServices] ITenantContext tenantContext,
+        [FromServices] IOptions<FinanceOptions> financeOptions)
+    {
+        Response.Headers.CacheControl = "no-store";
+        return new EntryCreationPolicyResponse(
+            financeOptions.Value.RequiresEntryClientV2(tenantContext.TenantId),
+            financeOptions.Value.IsEntryCreationPaused(tenantContext.TenantId));
+    }
+
     [HttpGet("entries/operations/{operationId}")]
     [Authorize(Policy = FinanceAccess.ManagePolicy)]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]

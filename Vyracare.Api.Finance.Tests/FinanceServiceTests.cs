@@ -196,6 +196,12 @@ public sealed class FinanceServiceTests
         }
     }
 
+    private sealed record TestTenantContext(string TenantId) : ITenantContext
+    {
+        public string MembershipId => "test-membership";
+        public string Role => "Owner";
+    }
+
     private sealed class FakeAtomicFinancialEntryRepository : IAtomicFinancialEntryRepository
     {
         private readonly Dictionary<Guid, (string Hash, FinancialEntry Entry)> _receipts = [];

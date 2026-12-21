@@ -20,6 +20,8 @@ jobs:
       lambda-function-name: vyracare-api-finance
       lambda-handler: Vyracare.Api.Finance
       route-base-path: api/finance
-      cors-extra-allow-headers: '["idempotency-key","x-invoice-client-version"]'
+      finance-entry-v2-prod-tenant: ${{ vars.FINANCE_ENTRY_V2_PROD_TENANT }}
+      finance-entry-pause-prod-tenant: ${{ vars.FINANCE_ENTRY_PAUSE_PROD_TENANT }}
+      cors-extra-allow-headers: '["idempotency-key","x-invoice-client-version","x-finance-entry-client-version"]'
       cors-allow-origins: '["https://d13ugmrrfi5a31.cloudfront.net","https://localhost"]'
     secrets: inherit
