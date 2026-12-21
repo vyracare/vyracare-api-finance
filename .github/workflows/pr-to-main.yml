@@ -33,7 +33,7 @@ jobs:
       finance-invoice-pause-hml-tenant: ${{ vars.FINANCE_INVOICE_PAUSE_HML_TENANT }}
       finance-entry-v2-hml-tenant: ${{ vars.FINANCE_ENTRY_V2_HML_TENANT }}
       finance-entry-pause-hml-tenant: ${{ vars.FINANCE_ENTRY_PAUSE_HML_TENANT }}
-      cors-extra-allow-headers: '["idempotency-key","x-invoice-client-version"]'
+      cors-extra-allow-headers: '["idempotency-key","x-invoice-client-version","x-finance-entry-client-version"]'
       cors-allow-origins: '["https://d2ukbrzje889m2.cloudfront.net","https://localhost"]'
     secrets: inherit
   open-pr-main:
