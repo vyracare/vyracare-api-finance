@@ -30,6 +30,7 @@ builder.Services.AddScoped(sp =>
 builder.Services.AddScoped<MongoFinanceRepository>();
 builder.Services.AddScoped<IFinanceRepository>(sp => sp.GetRequiredService<MongoFinanceRepository>());
 builder.Services.AddScoped<IAtomicInvoiceRepository>(sp => sp.GetRequiredService<MongoFinanceRepository>());
+builder.Services.AddScoped<IAtomicFinancialEntryRepository>(sp => sp.GetRequiredService<MongoFinanceRepository>());
 builder.Services.AddScoped<FinanceService>();
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ITenantContext, HttpTenantContext>();

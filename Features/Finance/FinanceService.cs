@@ -20,13 +20,40 @@ public sealed class FinanceService
         CreateFinancialEntryRequest request,
         CancellationToken cancellationToken)
     {
+        var entry = await _repository.AddEntryAsync(BuildFinancialEntry(request), cancellationToken);
+        return ToResponse(entry);
+    }
+
+    public async Task<FinancialEntryResponse> CreateEntryAsync(
+        CreateFinancialEntryRequest request,
+        Guid operationId,
+        IAtomicFinancialEntryRepository atomicRepository,
+        CancellationToken cancellationToken)
+    {
+        var entry = BuildFinancialEntry(request);
+        var created = await atomicRepository.CreateAsync(
+            operationId, FinancialEntryRequestFingerprint.Calculate(request), entry, cancellationToken);
+        return ToResponse(created);
+    }
+
+    public async Task<FinancialEntryResponse?> FindEntryOperationAsync(
+        Guid operationId,
+        IAtomicFinancialEntryRepository atomicRepository,
+        CancellationToken cancellationToken)
+    {
+        var entry = await atomicRepository.FindEntryOperationAsync(operationId, cancellationToken);
+        return entry is null ? null : ToResponse(entry);
+    }
+
+    private static FinancialEntry BuildFinancialEntry(CreateFinancialEntryRequest request)
+    {
         ValidateAmountAndDescription(request.Amount, request.Description);
         if (!Enum.IsDefined(request.Type) || !Enum.IsDefined(request.Status))
             throw new ArgumentException("O tipo ou status do lancamento e invalido.");
         ValidateKindMatchesType(request.Type, request.Kind);
 
         var now = DateTime.UtcNow;
-        var entry = await _repository.AddEntryAsync(new FinancialEntry
+        return new FinancialEntry
         {
             Type = request.Type,
             Status = request.Status,
@@ -40,8 +67,7 @@ public sealed class FinanceService
             OccurredAt = EnsureUtc(request.OccurredAt),
             CreatedAt = now,
             UpdatedAt = now
-        }, cancellationToken);
-        return ToResponse(entry);
+        };
     }
 
     public async Task<IReadOnlyCollection<FinancialEntryResponse>> ListEntriesAsync(
