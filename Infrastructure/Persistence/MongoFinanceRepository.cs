@@ -10,11 +10,12 @@ using Vyracare.Api.Finance.Features.Finance.Shared.Ports;
 
 namespace Vyracare.Api.Finance.Infrastructure.Persistence;
 
-public sealed class MongoFinanceRepository : IFinanceRepository, IAtomicInvoiceRepository
+public sealed class MongoFinanceRepository : IFinanceRepository, IAtomicInvoiceRepository, IAtomicFinancialEntryRepository
 {
     private readonly IMongoCollection<FinancialEntryDocument> _entries;
     private readonly IMongoCollection<InvoiceDocument> _invoices;
     private readonly IMongoCollection<InvoiceBatchReceipt> _invoiceBatches;
+    private readonly IMongoCollection<FinancialEntryOperationReceipt> _entryOperations;
     private readonly IMongoClient _client;
     private readonly string _tenantId;
 
@@ -23,6 +24,7 @@ public sealed class MongoFinanceRepository : IFinanceRepository, IAtomicInvoiceR
         _entries = database.GetCollection<FinancialEntryDocument>("financial_entries");
         _invoices = database.GetCollection<InvoiceDocument>("invoices");
         _invoiceBatches = database.GetCollection<InvoiceBatchReceipt>("invoice_batch_receipts");
+        _entryOperations = database.GetCollection<FinancialEntryOperationReceipt>("financial_entry_operation_receipts");
         _client = database.Client;
         _tenantId = tenantContext.TenantId;
     }
@@ -34,6 +36,88 @@ public sealed class MongoFinanceRepository : IFinanceRepository, IAtomicInvoiceR
         await _entries.InsertOneAsync(document, cancellationToken: cancellationToken);
         entry.Id = document.Id;
         return entry;
+    }
+
+    private string EntryReceiptId(Guid operationId)
+    {
+        if (operationId == Guid.Empty || string.IsNullOrWhiteSpace(_tenantId))
+            throw new ArgumentException("An operation ID and tenant are required.");
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+            JsonSerializer.Serialize(new[] { _tenantId, operationId.ToString("D") })))).ToLowerInvariant();
+    }
+
+    public async Task<FinancialEntry?> FindEntryOperationAsync(Guid operationId, CancellationToken cancellationToken)
+    {
+        var receiptId = EntryReceiptId(operationId);
+        var receipt = await _entryOperations.Find(item => item.Id == receiptId && item.TenantId == _tenantId)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (receipt is null) return null;
+        var entry = await _entries.Find(item => item.Id == receipt.EntryId && item.TenantId == _tenantId)
+            .FirstOrDefaultAsync(cancellationToken);
+        return entry is null ? null : ToDomain(entry);
+    }
+
+    public async Task<FinancialEntry> CreateAsync(Guid operationId, string payloadHash,
+        FinancialEntry entry, CancellationToken cancellationToken)
+    {
+        if (operationId == Guid.Empty || string.IsNullOrWhiteSpace(_tenantId))
+            throw new ArgumentException("An operation ID and tenant are required.");
+        if (payloadHash is null || !System.Text.RegularExpressions.Regex.IsMatch(payloadHash, "^[a-f0-9]{64}$"))
+            throw new ArgumentException("A canonical SHA-256 payload hash is required.");
+
+        var receiptId = EntryReceiptId(operationId);
+        entry.TenantId = _tenantId;
+        var document = ToDocument(entry);
+        document.Id ??= ObjectId.GenerateNewId().ToString();
+
+        try
+        {
+            using var session = await _client.StartSessionAsync(cancellationToken: cancellationToken);
+            var result = await session.WithTransactionAsync(async (transaction, token) =>
+            {
+                var previous = await _entryOperations.Find(transaction, item => item.Id == receiptId)
+                    .FirstOrDefaultAsync(token);
+                if (previous is not null)
+                {
+                    if (!string.Equals(previous.PayloadHash, payloadHash, StringComparison.Ordinal))
+                        throw new FinancialEntryOperationConflictException();
+                    var previousEntry = await _entries.Find(transaction,
+                            item => item.Id == previous.EntryId && item.TenantId == _tenantId)
+                        .FirstOrDefaultAsync(token);
+                    return previousEntry is null ? throw new InvalidOperationException("Operation receipt references a missing entry.") : ToDomain(previousEntry);
+                }
+
+                await _entryOperations.InsertOneAsync(transaction, new FinancialEntryOperationReceipt
+                {
+                    Id = receiptId,
+                    TenantId = _tenantId,
+                    PayloadHash = payloadHash,
+                    EntryId = document.Id!
+                }, cancellationToken: token);
+                await _entries.InsertOneAsync(transaction, document, cancellationToken: token);
+                return ToDomain(document);
+            }, cancellationToken: cancellationToken);
+            return result;
+        }
+        catch (MongoCommandException exception) when (exception.Code == 20 || exception.Code == 303)
+        {
+            throw new FinancialEntryTransactionUnavailableException(exception);
+        }
+        catch (NotSupportedException exception)
+        {
+            throw new FinancialEntryTransactionUnavailableException(exception);
+        }
+        catch (MongoWriteException exception) when (exception.WriteError?.Category == ServerErrorCategory.DuplicateKey)
+        {
+            var previous = await _entryOperations.Find(item => item.Id == receiptId && item.TenantId == _tenantId)
+                .FirstOrDefaultAsync(cancellationToken);
+            if (previous is null) throw;
+            if (!string.Equals(previous.PayloadHash, payloadHash, StringComparison.Ordinal))
+                throw new FinancialEntryOperationConflictException();
+            var previousEntry = await _entries.Find(item => item.Id == previous.EntryId && item.TenantId == _tenantId)
+                .FirstOrDefaultAsync(cancellationToken);
+            return previousEntry is null ? throw new InvalidOperationException("Operation receipt references a missing entry.") : ToDomain(previousEntry);
+        }
     }
 
     public async Task<IReadOnlyCollection<FinancialEntry>> ListEntriesAsync(
@@ -343,5 +427,13 @@ public sealed class MongoFinanceRepository : IFinanceRepository, IAtomicInvoiceR
         [BsonElement("tenantId")] public string TenantId { get; set; } = string.Empty;
         public string PayloadHash { get; set; } = string.Empty;
         public List<InvoiceDocument> Invoices { get; set; } = [];
+    }
+
+    internal sealed class FinancialEntryOperationReceipt
+    {
+        [BsonId] public string Id { get; set; } = string.Empty;
+        [BsonElement("tenantId")] public string TenantId { get; set; } = string.Empty;
+        public string PayloadHash { get; set; } = string.Empty;
+        [BsonElement("entryId")] public string EntryId { get; set; } = string.Empty;
     }
 }
