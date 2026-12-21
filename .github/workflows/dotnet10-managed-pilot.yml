@@ -1,4 +1,4 @@
-name: .NET 11 finance pilot (no deployment)
+name: .NET 10 finance pilot (no deployment)
 on:
   push:
     branches: [experiment/dotnet11-finance, experiment/finance-dotnet11-security]
@@ -17,7 +17,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          dotnet-version: 11.0.101
+          dotnet-version: 10.0.405
       - name: Audit dependencies
         run: |
           set -euo pipefail
@@ -27,7 +27,7 @@ jobs:
       - name: Start disposable MongoDB replica set
         run: |
           set -euo pipefail
-          name=synthetic-finance-dotnet11
+          name=synthetic-finance-dotnet10
           docker run -d --name "$name" -p 127.0.0.1:27017:27017 mongo@sha256:41e8195b2791692695e1dc9bd21cd51d0a3af05fff8ace9304a5c1acf94f1ae1 --replSet rs0 --bind_ip_all >/dev/null
           ready=false
           for attempt in $(seq 1 30); do
@@ -62,13 +62,17 @@ jobs:
           node experiments/dotnet11-finance/tenant-smoke.cjs
       - name: Remove disposable MongoDB
         if: always()
-        run: docker rm -f synthetic-finance-dotnet11 >/dev/null 2>&1 || true
-  synthetic-package:
-    uses: vyracare/vyracare-infra-pipes-dot-net/.github/workflows/ci-dotnet11-synthetic.yml@e0075f21cd67cb7ccc7da5d4ca9800c705375404
+        run: docker rm -f synthetic-finance-dotnet10 >/dev/null 2>&1 || true
+  managed-package:
+    uses: vyracare/vyracare-infra-pipes-dot-net/.github/workflows/ci-generic-dot-net.yml@main
     with:
+      branch-name: ${{ github.head_ref || github.ref_name }}
       project-path: Vyracare.Api.Finance.csproj
-      assembly-name: Vyracare.Api.Finance
-      infrastructure-revision: e0075f21cd67cb7ccc7da5d4ca9800c705375404
+      test-project-path: Vyracare.Api.Finance.Tests/Vyracare.Api.Finance.Tests.csproj
+      output-dir: ./managed-publish
+      dotnet-sdk-version: 10.0.405
+      self-contained: false
+    secrets: inherit
   transaction-proof:
     runs-on: ubuntu-latest
     timeout-minutes: 10
