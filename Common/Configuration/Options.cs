@@ -29,10 +29,21 @@ public sealed class FinanceOptions
     public bool RequireInvoiceClientV2 { get; set; }
     public string[] RequireInvoiceClientV2ForTenants { get; set; } = [];
     public string[] PauseInvoiceCreationForTenants { get; set; } = [];
+    // Disabled by default. Enable only after the matching finance MFE supports
+    // the v2 header and encrypted pending-operation recovery for the tenant.
+    public bool RequireEntryClientV2 { get; set; }
+    public string[] RequireEntryClientV2ForTenants { get; set; } = [];
+    public string[] PauseEntryCreationForTenants { get; set; } = [];
 
     public bool IsInvoiceCreationPaused(string tenantId) =>
         PauseInvoiceCreationForTenants.Contains(tenantId, StringComparer.Ordinal);
 
     public bool RequiresInvoiceClientV2(string tenantId) =>
         RequireInvoiceClientV2 || RequireInvoiceClientV2ForTenants.Contains(tenantId, StringComparer.Ordinal);
+
+    public bool IsEntryCreationPaused(string tenantId) =>
+        PauseEntryCreationForTenants.Contains(tenantId, StringComparer.Ordinal);
+
+    public bool RequiresEntryClientV2(string tenantId) =>
+        RequireEntryClientV2 || RequireEntryClientV2ForTenants.Contains(tenantId, StringComparer.Ordinal);
 }
