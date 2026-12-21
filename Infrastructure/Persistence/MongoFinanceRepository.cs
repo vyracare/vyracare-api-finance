@@ -79,15 +79,6 @@ public sealed class MongoFinanceRepository : IFinanceRepository, IAtomicInvoiceR
             ToDocument(entry),
             cancellationToken: cancellationToken);
 
-    public async Task<Invoice> AddInvoiceAsync(Invoice invoice, CancellationToken cancellationToken)
-    {
-        invoice.TenantId = _tenantId;
-        var document = ToDocument(invoice);
-        await _invoices.InsertOneAsync(document, cancellationToken: cancellationToken);
-        invoice.Id = document.Id;
-        return invoice;
-    }
-
     private string InvoiceReceiptId(Guid operationId)
     {
         if (operationId == Guid.Empty || string.IsNullOrWhiteSpace(_tenantId))
