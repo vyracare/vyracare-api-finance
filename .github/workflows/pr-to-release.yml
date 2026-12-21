@@ -22,7 +22,9 @@ jobs:
       route-base-path: api/finance
       finance-invoice-v2-dev-tenant: ${{ vars.FINANCE_INVOICE_V2_DEV_TENANT }}
       finance-invoice-pause-dev-tenant: ${{ vars.FINANCE_INVOICE_PAUSE_DEV_TENANT }}
-      cors-extra-allow-headers: '["idempotency-key","x-invoice-client-version","x-finance-entry-client-version"]'
+      finance-entry-v2-dev-tenant: ${{ vars.FINANCE_ENTRY_V2_DEV_TENANT }}
+      finance-entry-pause-dev-tenant: ${{ vars.FINANCE_ENTRY_PAUSE_DEV_TENANT }}
+      cors-extra-allow-headers: '["idempotency-key","x-invoice-client-version"]'
       cors-allow-origins: '["https://dnhcnj7sdnfel.cloudfront.net","https://localhost"]'
     secrets: inherit
   create-release-branch:
