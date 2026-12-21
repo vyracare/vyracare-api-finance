@@ -36,8 +36,21 @@ public sealed class FinanceController : ControllerBase
         [FromServices] FinanceService service,
         [FromServices] IAtomicFinancialEntryRepository atomicRepository,
         [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey,
+        [FromHeader(Name = "X-Finance-Entry-Client-Version")] string? clientVersion,
+        [FromServices] IOptions<FinanceOptions> financeOptions,
+        [FromServices] ITenantContext tenantContext,
         CancellationToken cancellationToken)
     {
+        var options = financeOptions.Value;
+        if (options.IsEntryCreationPaused(tenantContext.TenantId))
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "Cadastro de lancamentos pausado temporariamente." });
+
+        var requiresClientV2 = options.RequiresEntryClientV2(tenantContext.TenantId);
+        if (requiresClientV2 && clientVersion != "2")
+            return StatusCode(StatusCodes.Status426UpgradeRequired, new { message = "Atualize o aplicativo para registrar movimentacoes financeiras." });
+        if (clientVersion == "2" && string.IsNullOrWhiteSpace(idempotencyKey))
+            return BadRequest(new { message = "Chave de idempotencia obrigatoria." });
+
         try
         {
             FinancialEntryResponse entry;
