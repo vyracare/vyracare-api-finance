@@ -1,0 +1,27 @@
+name: Validate Finance entry CORS callers
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/pr-to-release.yml"
+      - ".github/workflows/pr-to-main.yml"
+      - ".github/workflows/publish.yml"
+      - ".github/workflows/test-finance-entry-cors.yml"
+      - "tests/test_finance_entry_cors_workflows.py"
+
+permissions:
+  contents: read
+
+jobs:
+  validate-finance-entry-cors:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check Finance API release paths
+        run: python -m unittest discover -s tests -p "test_finance_entry_cors_workflows.py"
